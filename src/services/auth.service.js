@@ -8,6 +8,7 @@ import { claimIdentifier, findIdentifierByValue } from "./identifier-hmac.servic
 import { getIdentifierHmacKeyring } from "../config/identifier-hmac-keys.js";
 import { createIdentifierDigest } from "./identifier-digest.js";
 import { signAccessToken } from "./access-token.service.js";
+import { isLoginRateLimited, recordFailedLogin as incrementLoginRateLimit } from "./login-rate-limit.service.js";
 
 const PASSWORD_OPTIONS = Object.freeze({
   type: argon2.argon2id,
@@ -18,8 +19,6 @@ const PASSWORD_OPTIONS = Object.freeze({
 });
 const IDLE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 const ABSOLUTE_TTL_MS = 30 * 24 * 60 * 60 * 1000;
-const LOGIN_WINDOW_MS = 15 * 60 * 1000;
-const LOGIN_FAILURE_LIMIT = 10;
 let dummyHashPromise;
 
 function publicAuthError(statusCode = 401) {
@@ -105,14 +104,6 @@ async function writeLoginAttempt({ userId = null, digest, ipAddress = null, user
   });
 }
 
-async function isRateLimited(digest, database = db) {
-  const since = new Date(Date.now() - LOGIN_WINDOW_MS);
-  const result = await database("login_attempts")
-    .where({ identifier_digest: digest.digest, identifier_key_version: digest.version, result: "failure" })
-    .andWhere("created_at", ">=", since)
-    .count({ count: "*" }).first();
-  return Number(result.count) >= LOGIN_FAILURE_LIMIT;
-}
 
 async function writeSecurityEvent({ eventType, userId = null, sessionId = null, ipAddress = null, userAgent = null, severity = "info", metadata = {} }, trx = db) {
   await trx("security_events").insert({
@@ -194,7 +185,7 @@ export async function login({ nationalId, password }, requestMeta = {}, database
   const normalizedId = normalizeIdentifier("national_id", nationalId);
   if (typeof password !== "string" || password.length === 0 || password.length > 1024) throw publicAuthError();
   const digest = await identifierDigest(normalizedId, database);
-  if (await isRateLimited(digest, database)) {
+  if (await isLoginRateLimited({ identifierDigest: digest, ipAddress: requestMeta.ipAddress }, database)) {
     await writeLoginAttempt({ digest, ipAddress: requestMeta.ipAddress, userAgent: requestMeta.userAgent, result: "blocked", failureReason: "rate_limited" }, database);
     throw publicAuthError(429);
   }
@@ -206,6 +197,7 @@ export async function login({ nationalId, password }, requestMeta = {}, database
       userId: identifier?.user_id || null, digest, ipAddress: requestMeta.ipAddress,
       userAgent: requestMeta.userAgent, result: "failure", failureReason: "invalid_credentials"
     }, database);
+    await incrementLoginRateLimit({ identifierDigest: digest, ipAddress: requestMeta.ipAddress }, database);
     throw publicAuthError();
   }
 
@@ -222,6 +214,7 @@ export async function login({ nationalId, password }, requestMeta = {}, database
       userId: identifier.user_id, digest, ipAddress: requestMeta.ipAddress,
       userAgent: requestMeta.userAgent, result: "failure", failureReason: "invalid_credentials"
     }, database);
+    await incrementLoginRateLimit({ identifierDigest: digest, ipAddress: requestMeta.ipAddress }, database);
     throw publicAuthError();
   }
 
@@ -234,6 +227,7 @@ export async function login({ nationalId, password }, requestMeta = {}, database
         userId: identifier.user_id, digest, ipAddress: requestMeta.ipAddress,
         userAgent: requestMeta.userAgent, result: "failure", failureReason: "account_unavailable"
       }, trx);
+      await incrementLoginRateLimit({ identifierDigest: digest, ipAddress: requestMeta.ipAddress }, trx);
       return null;
     }
     const tokens = await createSession(identifier.user_id, currentCredential.password_version, requestMeta, trx);
