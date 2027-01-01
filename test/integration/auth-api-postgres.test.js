@@ -292,7 +292,7 @@ test("authentication HTTP API supports registration, login, refresh, logout and 
 
     // Identifier-based throttling: the earlier failed attempts plus these
     // attempts reach the 10-failure threshold; the next request is blocked.
-    for (let attempt = 0; attempt < 7; attempt += 1) {
+    for (let attempt = 0; attempt < 8; attempt += 1) {
       const failed = await request(baseUrl, "/api/v1/auth/login", {
         method: "POST",
         body: { nationalId, password: "Another-Incorrect-Password-2027!" }
@@ -317,8 +317,8 @@ test("authentication HTTP API supports registration, login, refresh, logout and 
     assert.ok(ipRateRow.attempt_count >= 10);
 
     // IP throttling is shared across distinct identifiers from the same
-    // client address. The preceding failures plus these requests reach 30.
-    for (let attempt = 0; attempt < 20; attempt += 1) {
+    // client address. The IP failures accumulated across prior logins plus these requests reach 30.
+    for (let attempt = 0; attempt < 19; attempt += 1) {
       const failedFromSameIp = await request(baseUrl, "/api/v1/auth/login", {
         method: "POST",
         body: {
