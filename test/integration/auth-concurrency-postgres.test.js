@@ -239,6 +239,44 @@ test("PostgreSQL refresh rotation and login throttling are safe across independe
     );
     assert.equal(winningAccessTokenAfterReplay.response.status, 401);
 
+    // A successful login must clear every retained identifier-key bucket,
+    // including the read-only version left behind during HMAC rotation.
+    const registeredIdentifierDigests = [
+      { version: 1, digest: createHmac("sha256", identifierHmacKeyV1)
+        .update("honarestan:identifier:v1\\0national_id\\0", "utf8")
+        .update(nationalId, "utf8").digest() },
+      { version: 2, digest: createHmac("sha256", identifierHmacKeyV2)
+        .update("honarestan:identifier:v1\\0national_id\\0", "utf8")
+        .update(nationalId, "utf8").digest() }
+    ];
+    const seededAt = new Date();
+    await databaseA("login_rate_limits").insert(
+      registeredIdentifierDigests.map((candidate) => ({
+        id: randomUUID(),
+        subject_type: "identifier",
+        subject_digest: candidate.digest,
+        key_version: candidate.version,
+        window_started_at: new Date(seededAt.getTime() - 60_000),
+        attempt_count: 4,
+        last_attempt_at: new Date(seededAt.getTime() - 1_000),
+        updated_at: new Date(seededAt.getTime() - 1_000)
+      }))
+    );
+    const successfulLoginAfterRotation = await request(
+      listeningA.baseUrl,
+      "/api/v1/auth/login",
+      {
+        method: "POST",
+        body: { nationalId, password: "Independent-Connection-2027!" }
+      }
+    );
+    assert.equal(successfulLoginAfterRotation.response.status, 200);
+    const remainingIdentifierBuckets = await databaseA("login_rate_limits")
+      .where({ subject_type: "identifier" })
+      .whereIn("key_version", [1, 2])
+      .count({ count: "*" }).first();
+    assert.equal(Number(remainingIdentifierBuckets.count), 0);
+
     // Contend on the same identifier and IP buckets from two independent
     // pools. Every committed increment must be represented exactly once.
     const { recordFailedLogin, isLoginRateLimited, resetIdentifierRateLimit } =
