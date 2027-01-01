@@ -1,0 +1,224 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { randomBytes, randomInt } from "node:crypto";
+
+// Refuse to run against any database other than the dedicated migration test DB.
+if (process.env.NODE_ENV !== "test") {
+  throw new Error("Refusing auth API integration test: NODE_ENV must be exactly 'test'.");
+}
+if (process.env.DB_NAME !== "honarestan_auth_migration_test") {
+  throw new Error("Refusing auth API integration test: DB_NAME must be exactly 'honarestan_auth_migration_test'.");
+}
+
+process.env.ACCESS_TOKEN_SECRET = randomBytes(48).toString("base64url");
+process.env.IDENTIFIER_HMAC_KEYS_JSON = JSON.stringify({
+  national_id: { "1": randomBytes(32).toString("base64") }
+});
+process.env.IDENTIFIER_ENCRYPTION_KEYS_JSON = JSON.stringify({
+  national_id: { "1": randomBytes(32).toString("base64") }
+});
+process.env.IDENTIFIER_ENCRYPTION_ACTIVE_KEY_VERSION = "1";
+
+const [{ default: db }, { createApp }] = await Promise.all([
+  import("../../src/config/database.js"),
+  import("../../src/app.js")
+]);
+
+function makeValidNationalId() {
+  while (true) {
+    const firstNine = String(randomInt(100000000, 1000000000));
+    const sum = [...firstNine].reduce(
+      (total, digit, index) => total + Number(digit) * (10 - index),
+      0
+    );
+    const remainder = sum % 11;
+    const checkDigit = remainder < 2 ? remainder : 11 - remainder;
+    const candidate = firstNine + String(checkDigit);
+    if (new Set(candidate).size > 1) return candidate;
+  }
+}
+
+async function request(baseUrl, path, { method = "GET", body, token } = {}) {
+  const headers = {};
+  if (body !== undefined) headers["content-type"] = "application/json";
+  if (token) headers.authorization = `Bearer ${token}`;
+  const response = await fetch(`${baseUrl}${path}`, {
+    method,
+    headers,
+    body: body === undefined ? undefined : JSON.stringify(body)
+  });
+  const json = await response.json();
+  return { response, json };
+}
+
+test("authentication HTTP API supports registration, login, refresh, logout and password change", async () => {
+  let trx;
+  let server;
+
+  try {
+    const [{ database_name: databaseName }] = (await db.raw(
+      "SELECT current_database() AS database_name"
+    )).rows;
+    assert.equal(databaseName, "honarestan_auth_migration_test");
+
+    trx = await db.transaction();
+    const existingRegistry = await trx("user_identifier_hmac_keys")
+      .where({ identifier_type: "national_id" })
+      .first();
+    assert.equal(existingRegistry, undefined, "Expected an empty national_id HMAC registry before this rollback-only test");
+
+    await trx("user_identifier_hmac_keys").insert({
+      identifier_type: "national_id",
+      key_version: 1,
+      key_state: "write_active"
+    });
+
+    const app = createApp({ database: trx });
+    server = app.listen(0, "127.0.0.1");
+    await new Promise((resolve, reject) => {
+      server.once("listening", resolve);
+      server.once("error", reject);
+    });
+    const baseUrl = `http://127.0.0.1:${server.address().port}`;
+
+    const nationalId = makeValidNationalId();
+    const password = "Test-Password-2027!";
+    const newPassword = "New-Test-Password-2027#";
+
+    // Registration and basic authenticated profile access.
+    const registration = await request(baseUrl, "/api/v1/auth/register", {
+      method: "POST",
+      body: { nationalId, password, firstName: "Integration", lastName: "Tester" }
+    });
+    assert.equal(registration.response.status, 201);
+    assert.equal(registration.response.headers.get("cache-control"), "no-store");
+    assert.equal(registration.json.data.user.status, "active");
+    assert.equal(typeof registration.json.data.accessToken, "string");
+    assert.equal(typeof registration.json.data.refreshToken, "string");
+
+    const unauthenticatedMe = await request(baseUrl, "/api/v1/auth/me");
+    assert.equal(unauthenticatedMe.response.status, 401);
+
+    const profile = await request(baseUrl, "/api/v1/auth/me", {
+      token: registration.json.data.accessToken
+    });
+    assert.equal(profile.response.status, 200);
+    assert.equal(profile.json.data.firstName, "Integration");
+    assert.equal(profile.json.data.lastName, "Tester");
+
+    const duplicate = await request(baseUrl, "/api/v1/auth/register", {
+      method: "POST",
+      body: { nationalId, password }
+    });
+    assert.equal(duplicate.response.status, 409);
+    assert.equal(duplicate.json.code, "IDENTIFIER_ALREADY_EXISTS");
+
+    // Invalid credentials must not create a session.
+    const badLogin = await request(baseUrl, "/api/v1/auth/login", {
+      method: "POST",
+      body: { nationalId, password: "Incorrect-Password-2027!" }
+    });
+    assert.equal(badLogin.response.status, 401);
+
+    // Refresh rotation succeeds; replaying the parent token revokes the session.
+    const refresh = await request(baseUrl, "/api/v1/auth/refresh", {
+      method: "POST",
+      body: { refreshToken: registration.json.data.refreshToken }
+    });
+    assert.equal(refresh.response.status, 200);
+    assert.notEqual(refresh.json.data.refreshToken, registration.json.data.refreshToken);
+
+    const replay = await request(baseUrl, "/api/v1/auth/refresh", {
+      method: "POST",
+      body: { refreshToken: registration.json.data.refreshToken }
+    });
+    assert.equal(replay.response.status, 401);
+
+    const revokedProfile = await request(baseUrl, "/api/v1/auth/me", {
+      token: refresh.json.data.accessToken
+    });
+    assert.equal(revokedProfile.response.status, 401);
+
+    // Login and logout revoke the active session.
+    const login = await request(baseUrl, "/api/v1/auth/login", {
+      method: "POST",
+      body: { nationalId, password }
+    });
+    assert.equal(login.response.status, 200);
+    assert.equal(login.json.data.user.mustChangePassword, false);
+
+    const logout = await request(baseUrl, "/api/v1/auth/logout", {
+      method: "POST",
+      token: login.json.data.accessToken,
+      body: {}
+    });
+    assert.equal(logout.response.status, 200);
+    assert.equal(logout.json.data.data.loggedOut, true);
+
+    const afterLogout = await request(baseUrl, "/api/v1/auth/me", {
+      token: login.json.data.accessToken
+    });
+    assert.equal(afterLogout.response.status, 401);
+
+    // Password change increments credential version and revokes every active session.
+    const beforePasswordChange = await request(baseUrl, "/api/v1/auth/login", {
+      method: "POST",
+      body: { nationalId, password }
+    });
+    assert.equal(beforePasswordChange.response.status, 200);
+
+    const changed = await request(baseUrl, "/api/v1/auth/change-password", {
+      method: "POST",
+      token: beforePasswordChange.json.data.accessToken,
+      body: { currentPassword: password, newPassword }
+    });
+    assert.equal(changed.response.status, 200);
+    assert.equal(changed.json.data.data.sessionsRevoked, true);
+
+    const oldAccessAfterChange = await request(baseUrl, "/api/v1/auth/me", {
+      token: beforePasswordChange.json.data.accessToken
+    });
+    assert.equal(oldAccessAfterChange.response.status, 401);
+
+    const oldPasswordLogin = await request(baseUrl, "/api/v1/auth/login", {
+      method: "POST",
+      body: { nationalId, password }
+    });
+    assert.equal(oldPasswordLogin.response.status, 401);
+
+    const newPasswordLogin = await request(baseUrl, "/api/v1/auth/login", {
+      method: "POST",
+      body: { nationalId, password: newPassword }
+    });
+    assert.equal(newPasswordLogin.response.status, 200);
+
+    // A suspended account cannot authenticate even with its correct password.
+    await trx("users").where({ id: registration.json.data.user.id }).update({
+      status: "suspended",
+      suspended_at: new Date(),
+      suspended_by: registration.json.data.user.id,
+      suspension_reason: "integration test suspension"
+    });
+    const suspendedLogin = await request(baseUrl, "/api/v1/auth/login", {
+      method: "POST",
+      body: { nationalId, password: newPassword }
+    });
+    assert.equal(suspendedLogin.response.status, 401);
+
+    const reuseEvents = await trx("security_events")
+      .where({ event_type: "refresh_token_reuse_detected" })
+      .count({ count: "*" }).first();
+    assert.equal(Number(reuseEvents.count), 1);
+  } finally {
+    if (server) {
+      await new Promise((resolve, reject) => {
+        server.close((error) => error ? reject(error) : resolve());
+      });
+    }
+    try {
+      if (trx) await trx.rollback();
+    } finally {
+      await db.destroy();
+    }
+  }
+});
