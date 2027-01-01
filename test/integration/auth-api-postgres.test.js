@@ -457,7 +457,7 @@ test("authentication HTTP API supports registration, login, refresh, logout and 
         result: "failure",
         failure_reason: "invalid_credentials"
       })
-      .orderBy("created_at", "desc")
+      .whereNull("user_id")
       .first();
     assert.ok(rejectedLoginAttempt, "Expected a recorded failed login attempt.");
 
