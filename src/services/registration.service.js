@@ -1,5 +1,4 @@
 import { randomUUID } from "node:crypto";
-import argon2 from "argon2";
 import db from "../config/database.js";
 import { AppError, IdentifierAlreadyExistsError } from "../errors/app-error.js";
 import { getIdentifierHmacKeyring } from "../config/identifier-hmac-keys.js";
@@ -133,7 +132,7 @@ async function validateSchoolAndRoles(trx, schoolId, roleIds) {
       status: "active",
       is_assignable: true
     })
-    .whereNotRaw("LOWER(code) = ?", [SCHOOL_ADMIN_ROLE]);
+    .whereRaw("LOWER(code) <> ?", [SCHOOL_ADMIN_ROLE]);
 
   if (roles.length !== uniqueRoleIds.length) {
     throw new AppError("One or more requested roles are unavailable.", {
