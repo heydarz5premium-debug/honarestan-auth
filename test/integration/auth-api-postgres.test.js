@@ -21,6 +21,9 @@ process.env.IDENTIFIER_ENCRYPTION_KEYS_JSON = JSON.stringify({
 process.env.IDENTIFIER_ENCRYPTION_ACTIVE_KEY_VERSION = "1";
 process.env.LOGIN_RATE_LIMIT_IP_HMAC_KEYS_JSON = JSON.stringify({ "1": randomBytes(32).toString("base64") });
 process.env.LOGIN_RATE_LIMIT_IP_HMAC_ACTIVE_KEY_VERSION = "1";
+process.env.REGISTRATION_RATE_LIMIT_HMAC_KEYS_JSON = JSON.stringify({
+  "1": randomBytes(32).toString("base64")
+});
 process.env.IDENTITY_VERIFICATION_PROVIDER = "mock";
 process.env.IDENTITY_VERIFICATION_MOCK_SECRET = randomBytes(48).toString("base64url");
 process.env.IDENTITY_VERIFICATION_EVENT_HMAC_KEYS_JSON = JSON.stringify({
