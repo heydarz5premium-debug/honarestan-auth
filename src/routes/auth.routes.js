@@ -1,5 +1,6 @@
 import { Router } from "express";
 import { z } from "zod";
+import db from "../config/database.js";
 import { authenticate } from "../middlewares/authenticate.js";
 import {
   registerAccount, login, rotateRefreshToken, logout, changePassword
@@ -99,7 +100,7 @@ router.post("/change-password", authenticate, async (req, res, next) => {
 
 router.get("/me", authenticate, async (req, res, next) => {
   try {
-    const user = await req.app.locals.db("users as u")
+    const user = await db("users as u")
       .leftJoin("user_profiles as p", "p.user_id", "u.id")
       .leftJoin("user_credentials as c", "c.user_id", "u.id")
       .select("u.id", "u.status", "p.first_name", "p.last_name", "c.must_change_password")
@@ -107,7 +108,13 @@ router.get("/me", authenticate, async (req, res, next) => {
       .first();
     if (!user) throw new AppError("User not found.", { code: "USER_NOT_FOUND", statusCode: 404 });
     noStore(res);
-    res.status(200).json({ success: true, data: { id: user.id, status: user.status, firstName: user.first_name, lastName: user.last_name, mustChangePassword: user.must_change_password } });
+    res.status(200).json({ success: true, data: {
+      id: user.id,
+      status: user.status,
+      firstName: user.first_name,
+      lastName: user.last_name,
+      mustChangePassword: user.must_change_password
+    } });
   } catch (error) { next(error); }
 });
 
