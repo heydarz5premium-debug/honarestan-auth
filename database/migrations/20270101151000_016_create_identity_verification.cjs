@@ -34,7 +34,10 @@ exports.down = async function (knex) {
     ALTER TABLE public.registration_requests
       DROP CONSTRAINT chk_registration_requests_identity_fields,
       DROP CONSTRAINT fk_registration_request_verified_attempt,
-      DROP COLUMN identity_verification_attempt_id;
+      DROP CONSTRAINT chk_registration_request_mobile_encryption,
+      DROP COLUMN identity_verification_attempt_id,
+      DROP COLUMN mobile_encryption_key_version,
+      DROP COLUMN mobile_encrypted;
 
     ALTER TABLE public.registration_requests
       ADD CONSTRAINT chk_registration_requests_identity_fields
