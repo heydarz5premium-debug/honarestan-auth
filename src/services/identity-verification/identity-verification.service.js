@@ -2,6 +2,7 @@ import { createHash, createHmac, randomUUID, timingSafeEqual } from "node:crypto
 import db from "../../config/database.js";
 import { AppError } from "../../errors/app-error.js";
 import { decryptIdentifier } from "../identifier-encryption.service.js";
+import { consumeRegistrationRateLimit } from "../registration-rate-limit.service.js";
 import { getIdentityVerificationProvider } from "./provider-registry.js";
 
 const NATIONAL_ID_TYPE = "national_id";
@@ -72,7 +73,7 @@ async function expireRequest(trx, request, now) {
 }
 
 export async function startIdentityVerification(
-  { requestId, verificationKey }, database = db
+  { requestId, verificationKey }, database = db, requestMeta = {}
 ) {
   if (typeof verificationKey !== "string" ||
       !/^[A-Za-z0-9_-]{40,60}$/.test(verificationKey)) {
@@ -141,6 +142,12 @@ export async function startIdentityVerification(
       encryptedValue: request.mobile_encrypted,
       encryptionKeyVersion: Number(request.mobile_encryption_key_version)
     });
+
+    await consumeRegistrationRateLimit({
+      nationalId,
+      mobile,
+      ipAddress: requestMeta.ipAddress
+    }, trx);
 
     const [{ max_attempt }] = await trx("identity_verification_attempts")
       .where({ registration_request_id: requestId })
