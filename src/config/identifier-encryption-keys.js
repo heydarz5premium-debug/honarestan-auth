@@ -79,9 +79,6 @@ export function getIdentifierEncryptionConfig() {
     if (!keyring.get("national_id")?.has(activeVersion)) {
       throw new IdentifierKeyConfigurationError("The active national_id encryption key is missing from the keyring.");
     }
-    if (!keyring.get("mobile")?.has(activeVersion)) {
-      throw new IdentifierKeyConfigurationError("The active mobile encryption key is missing from the keyring.");
-    }
     cachedConfig = Object.freeze({ keyring, activeVersion });
     cachedRaw = raw;
     cachedActiveRaw = activeRaw;
