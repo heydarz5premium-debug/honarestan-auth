@@ -276,7 +276,7 @@ export async function rotateRefreshToken(rawToken, requestMeta = {}, database = 
     if (!session) return { invalid: true };
     const now = new Date();
 
-    if (token.used_at || token.revoked_at) {
+    if (token.used_at) {
       await revokeSession(trx, session.id, session.user_id, "refresh_token_reuse");
       await writeSecurityEvent({
         eventType: "refresh_token_reuse_detected", userId: session.user_id,
@@ -285,6 +285,10 @@ export async function rotateRefreshToken(rawToken, requestMeta = {}, database = 
       }, trx);
       return { replay: true };
     }
+
+    // A token revoked by logout, password change, or session invalidation is
+    // invalid, but its presentation alone is not evidence of token replay.
+    if (token.revoked_at) return { invalid: true };
 
     const user = await trx("users").where({ id: session.user_id }).first();
     const credential = await trx("user_credentials").where({ user_id: session.user_id }).first();
