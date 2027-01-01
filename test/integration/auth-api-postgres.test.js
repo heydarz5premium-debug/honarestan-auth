@@ -450,6 +450,17 @@ test("authentication HTTP API supports registration, login, refresh, logout and 
     });
     assert.equal(rejectedLogin.response.status, 401);
 
+    // Keep the failed identifier's attempt reference so the later successful
+    // login can prove it does not clear another identifier's rate-limit bucket.
+    const rejectedLoginAttempt = await trx("login_attempts")
+      .where({
+        result: "failure",
+        failure_reason: "invalid_credentials"
+      })
+      .orderBy("created_at", "desc")
+      .first();
+    assert.ok(rejectedLoginAttempt, "Expected a recorded failed login attempt.");
+
     // Invalid credentials must not create a session.
     const badLogin = await request(baseUrl, "/api/v1/auth/login", {
       method: "POST",
@@ -483,10 +494,39 @@ test("authentication HTTP API supports registration, login, refresh, logout and 
     });
     assert.equal(login.response.status, 200);
     assert.equal(login.json.data.user.mustChangePassword, false);
-    const identifierBucketAfterSuccess = await trx("login_rate_limits")
-      .where({ subject_type: "identifier" })
+    const successfulLoginAttempt = await trx("login_attempts")
+      .where({
+        user_id: login.json.data.user.id,
+        result: "success"
+      })
+      .orderBy("created_at", "desc")
       .first();
-    assert.equal(identifierBucketAfterSuccess, undefined);
+    assert.ok(successfulLoginAttempt, "Expected a recorded successful login attempt.");
+
+    const successfulIdentifierBucket = await trx("login_rate_limits")
+      .where({
+        subject_type: "identifier",
+        subject_digest: successfulLoginAttempt.identifier_digest,
+        key_version: successfulLoginAttempt.identifier_key_version
+      })
+      .first();
+    assert.equal(
+      successfulIdentifierBucket,
+      undefined,
+      "Successful login must clear the identifier's rate-limit bucket."
+    );
+
+    const rejectedIdentifierBucket = await trx("login_rate_limits")
+      .where({
+        subject_type: "identifier",
+        subject_digest: rejectedLoginAttempt.identifier_digest,
+        key_version: rejectedLoginAttempt.identifier_key_version
+      })
+      .first();
+    assert.ok(
+      rejectedIdentifierBucket,
+      "Successful login must not clear another identifier's rate-limit bucket."
+    );
 
     const parallelLogin = await request(baseUrl, "/api/v1/auth/login", {
       method: "POST",
