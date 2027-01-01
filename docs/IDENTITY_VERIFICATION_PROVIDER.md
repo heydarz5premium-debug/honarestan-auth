@@ -12,7 +12,7 @@ import { registerIdentityVerificationProvider } from "../services/identity-verif
 registerIdentityVerificationProvider({
   code: "provider_code",
 
-  async initiate({ requestId, nationalId, mobile, idempotencyKey }) {
+  async initiate({ requestId, nationalId, mobile, idempotencyKey, expiresAt }) {
     // Call the provider using TLS and its server-side credentials.
     // Return only a provider reference, expiry and sanitized metadata.
     return {
