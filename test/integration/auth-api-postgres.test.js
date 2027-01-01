@@ -180,6 +180,33 @@ test("authentication HTTP API supports registration, login, refresh, logout and 
     });
     assert.equal(parallelSessionStillActive.response.status, 200);
 
+    // Logging out after a successful rotation revokes both the used parent
+    // and its active successor. Neither token should be classified as replay.
+    const rotatedBeforeLogout = await request(baseUrl, "/api/v1/auth/refresh", {
+      method: "POST",
+      body: { refreshToken: parallelLogin.json.data.refreshToken }
+    });
+    assert.equal(rotatedBeforeLogout.response.status, 200);
+
+    const logoutAfterRotation = await request(baseUrl, "/api/v1/auth/logout", {
+      method: "POST",
+      token: parallelLogin.json.data.accessToken,
+      body: {}
+    });
+    assert.equal(logoutAfterRotation.response.status, 200);
+
+    const usedParentAfterLogout = await request(baseUrl, "/api/v1/auth/refresh", {
+      method: "POST",
+      body: { refreshToken: parallelLogin.json.data.refreshToken }
+    });
+    assert.equal(usedParentAfterLogout.response.status, 401);
+
+    const revokedSuccessorAfterLogout = await request(baseUrl, "/api/v1/auth/refresh", {
+      method: "POST",
+      body: { refreshToken: rotatedBeforeLogout.json.data.refreshToken }
+    });
+    assert.equal(revokedSuccessorAfterLogout.response.status, 401);
+
     // Password change increments credential version and revokes every active session.
     const beforePasswordChange = await request(baseUrl, "/api/v1/auth/login", {
       method: "POST",
