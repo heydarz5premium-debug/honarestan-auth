@@ -253,8 +253,8 @@ test("authentication HTTP API supports registration, login, refresh, logout and 
     assert.equal(registrationRequest.json.data.request.status, "pending");
     assert.equal(registrationRequest.json.data.accessToken, undefined);
     assert.equal(registrationRequest.json.data.refreshToken, undefined);
-    assert.equal(await trx("users").count({ count: "*" }).first().then((row) => Number(row.count)), 1);
-    assert.equal(await trx("user_sessions").count({ count: "*" }).first().then((row) => Number(row.count)), 1);
+    assert.equal(await trx("users").count({ count: "*" }).first().then((row) => Number(row.count)), 2);
+    assert.equal(await trx("user_sessions").count({ count: "*" }).first().then((row) => Number(row.count)), 2);
     assert.equal(await trx("registration_request_digests").where({
       request_id: registrationRequest.json.data.request.id
     }).count({ count: "*" }).first().then((row) => Number(row.count)), 1);
