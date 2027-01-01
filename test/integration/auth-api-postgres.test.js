@@ -18,6 +18,8 @@ process.env.IDENTIFIER_ENCRYPTION_KEYS_JSON = JSON.stringify({
   national_id: { "1": randomBytes(32).toString("base64") }
 });
 process.env.IDENTIFIER_ENCRYPTION_ACTIVE_KEY_VERSION = "1";
+process.env.LOGIN_RATE_LIMIT_IP_HMAC_KEYS_JSON = JSON.stringify({ "1": randomBytes(32).toString("base64") });
+process.env.LOGIN_RATE_LIMIT_IP_HMAC_ACTIVE_KEY_VERSION = "1";
 
 const [{ default: db }, { createApp }] = await Promise.all([
   import("../../src/config/database.js"),
