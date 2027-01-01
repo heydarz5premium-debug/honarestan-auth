@@ -5,7 +5,7 @@ import { expireDueRegistrationRequests } from "../services/registration.service.
 try {
   const result = await expireDueRegistrationRequests(db, 250);
   process.stdout.write(
-    `Expired requests: ${result.expiredRequests}; deleted rate-limit buckets: ${result.deletedRateLimitBuckets}\\n`
+    `Expired requests: ${result.expiredRequests}; expired verification attempts: ${result.expiredVerificationAttempts}; deleted rate-limit buckets: ${result.deletedRateLimitBuckets}\\n`
   );
 } catch (error) {
   process.stderr.write(`Registration cleanup failed: ${error.message}\\n`);
