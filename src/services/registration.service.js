@@ -496,7 +496,6 @@ async function expireRegistrationRequest(trx, request, now = new Date()) {
     password_hash: null,
     mobile_encrypted: null,
     mobile_encryption_key_version: null,
-    verification_challenge_hash: null,
     updated_at: now
   });
   await trx("registration_request_digests").where({ request_id: request.id }).del();
@@ -844,7 +843,6 @@ export async function rejectRegistrationRequest({ actorUserId, requestId, reason
       password_hash: null,
       mobile_encrypted: null,
       mobile_encryption_key_version: null,
-      verification_challenge_hash: null,
       updated_at: now
     });
     await trx("registration_request_digests").where({ request_id: requestId }).del();
