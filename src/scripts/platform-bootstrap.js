@@ -73,7 +73,7 @@ async function issueOneTimeToken() {
 
   // This is the only time the plaintext bootstrap token is displayed.
   process.stdout.write(
-    `One-time platform bootstrap token (valid for 15 minutes):\\n${token}\\n`
+    `One-time platform bootstrap token (valid for 15 minutes):\n${token}\n`
   );
 }
 
@@ -207,7 +207,7 @@ async function completeBootstrap() {
     });
   });
 
-  process.stdout.write("Platform super administrator bootstrap completed successfully.\\n");
+  process.stdout.write("Platform super administrator bootstrap completed successfully.\n");
 }
 
 try {
@@ -218,13 +218,13 @@ try {
     await completeBootstrap();
   } else {
     process.stderr.write(
-      "Usage: npm run platform:bootstrap -- issue|complete\\n" +
-      "For complete, provide a JSON object on stdin with token, nationalId and password.\\n"
+      "Usage: npm run platform:bootstrap -- issue|complete\n" +
+      "For complete, provide a JSON object on stdin with token, nationalId and password.\n"
     );
     process.exitCode = 2;
   }
 } catch (error) {
-  process.stderr.write(`Platform bootstrap failed: ${error.message}\\n`);
+  process.stderr.write(`Platform bootstrap failed: ${error.message}\n`);
   process.exitCode = 1;
 } finally {
   await db.destroy();
