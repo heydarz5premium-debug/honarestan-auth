@@ -276,12 +276,23 @@ test("PostgreSQL refresh rotation and login throttling are safe across independe
       }
     });
     assert.equal(registrationRequest.response.status, 202);
-    const approval = await request(
-      listeningA.baseUrl,
-      `/api/v1/auth/registration-requests/${registrationRequest.json.data.request.id}/approve`,
-      { method: "POST", token: adminAccessToken, body: {} }
+    const [approvalA, approvalB] = await Promise.all([
+      request(
+        listeningA.baseUrl,
+        `/api/v1/auth/registration-requests/${registrationRequest.json.data.request.id}/approve`,
+        { method: "POST", token: adminAccessToken, body: {} }
+      ),
+      request(
+        listeningB.baseUrl,
+        `/api/v1/auth/registration-requests/${registrationRequest.json.data.request.id}/approve`,
+        { method: "POST", token: adminAccessToken, body: {} }
+      )
+    ]);
+    assert.deepEqual(
+      [approvalA.response.status, approvalB.response.status].sort((a, b) => a - b),
+      [200, 409],
+      "Only the first concurrent administrator decision may approve the registration request."
     );
-    assert.equal(approval.response.status, 200);
 
     const registration = await request(listeningA.baseUrl, "/api/v1/auth/login", {
       method: "POST",
