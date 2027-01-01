@@ -152,8 +152,14 @@ async function incrementSubject(trx, subject, now) {
          WHEN login_rate_limits.attempt_count + 1 >= ? THEN ?::timestamptz
          ELSE login_rate_limits.blocked_until
        END,
-       last_attempt_at = EXCLUDED.last_attempt_at,
-       updated_at = EXCLUDED.updated_at`,
+       last_attempt_at = GREATEST(
+         login_rate_limits.last_attempt_at,
+         EXCLUDED.last_attempt_at
+       ),
+       updated_at = GREATEST(
+         login_rate_limits.updated_at,
+         EXCLUDED.updated_at
+       )`,
     [
       randomUUID(), subject.subjectType, subject.digest, subject.keyVersion,
       now, 1, subject.limit, blockedUntil, now, now,
