@@ -379,6 +379,9 @@ export async function listPendingRegistrationRequests({ actorUserId }, database 
         "s.name as school_name",
         "rr.first_name",
         "rr.last_name",
+        "rr.admin_review_status",
+        "rr.identity_verification_status",
+        "rr.expires_at",
         "rr.created_at"
       )
       .where("rr.status", "pending")
@@ -408,6 +411,9 @@ export async function listPendingRegistrationRequests({ actorUserId }, database 
       schoolName: request.school_name,
       firstName: request.first_name,
       lastName: request.last_name,
+      adminReviewStatus: request.admin_review_status,
+      identityVerificationStatus: request.identity_verification_status,
+      expiresAt: request.expires_at,
       createdAt: request.created_at,
       roles: rolesByRequest.get(request.id) || []
     }));
@@ -426,6 +432,9 @@ export async function getPendingRegistrationRequest({ actorUserId, requestId }, 
         "rr.first_name",
         "rr.last_name",
         "rr.status",
+        "rr.admin_review_status",
+        "rr.identity_verification_status",
+        "rr.expires_at",
         "rr.created_at",
         "s.name as school_name"
       )
@@ -464,6 +473,9 @@ export async function getPendingRegistrationRequest({ actorUserId, requestId }, 
       firstName: request.first_name,
       lastName: request.last_name,
       status: request.status,
+      adminReviewStatus: request.admin_review_status,
+      identityVerificationStatus: request.identity_verification_status,
+      expiresAt: request.expires_at,
       createdAt: request.created_at,
       roles
     };
@@ -803,9 +815,16 @@ export async function rejectRegistrationRequest({ actorUserId, requestId, reason
     if (!request) throw notFoundError();
     const actorType = await reviewerTypeForSchool(trx, actorUserId, request.school_id);
     if (!actorType) throw forbiddenError();
-    if (request.status !== "pending") throw alreadyDecidedError();
+    if (request.status !== "pending" || request.admin_review_status !== "pending") {
+      throw alreadyDecidedError();
+    }
 
     const now = new Date();
+    if (new Date(request.expires_at) <= now) {
+      await expireRegistrationRequest(trx, request, now);
+      return { requestId, status: "expired" };
+    }
+
     await trx("registration_requests").where({ id: requestId }).update({
       status: "rejected",
       admin_review_status: "rejected",
@@ -821,9 +840,14 @@ export async function rejectRegistrationRequest({ actorUserId, requestId, reason
       password_hash: null,
       mobile_encrypted: null,
       mobile_encryption_key_version: null,
+      verification_challenge_hash: null,
       updated_at: now
     });
     await trx("registration_request_digests").where({ request_id: requestId }).del();
+    await trx("identity_verification_attempts")
+      .where({ registration_request_id: requestId })
+      .whereIn("status", ["initiated", "pending"])
+      .update({ status: "cancelled", finished_at: now, updated_at: now });
 
     await writeSecurityEvent(trx, {
       eventType: "registration_request_rejected",
