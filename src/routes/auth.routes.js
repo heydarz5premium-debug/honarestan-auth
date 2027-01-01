@@ -1,13 +1,13 @@
 import { Router } from "express";
 import { z } from "zod";
 import db from "../config/database.js";
-import { authenticate } from "../middlewares/authenticate.js";
+import { createAuthenticate } from "../middlewares/authenticate.js";
 import {
   registerAccount, login, rotateRefreshToken, logout, changePassword
 } from "../services/auth.service.js";
 import { AppError } from "../errors/app-error.js";
 
-const router = Router();
+
 
 const registerSchema = z.object({
   nationalId: z.string().min(1).max(64),
@@ -54,10 +54,10 @@ function noStore(res) {
   res.set("Pragma", "no-cache");
 }
 
-router.post("/register", async (req, res, next) => {
+export function createAuthRouter({ database = db } = {}) {\n  const router = Router();\n  const authenticate = createAuthenticate(database);\n\n  router.post("/register", async (req, res, next) => {
   try {
     const input = parseBody(registerSchema, req.body);
-    const result = await registerAccount(input, requestMeta(req));
+    const result = await registerAccount(input, requestMeta(req), database);
     noStore(res);
     res.status(201).json({ success: true, data: result });
   } catch (error) { next(error); }
@@ -66,7 +66,7 @@ router.post("/register", async (req, res, next) => {
 router.post("/login", async (req, res, next) => {
   try {
     const input = parseBody(loginSchema, req.body);
-    const result = await login(input, requestMeta(req));
+    const result = await login(input, requestMeta(req), database);
     noStore(res);
     res.status(200).json({ success: true, data: result });
   } catch (error) { next(error); }
@@ -75,7 +75,7 @@ router.post("/login", async (req, res, next) => {
 router.post("/refresh", async (req, res, next) => {
   try {
     const input = parseBody(refreshSchema, req.body);
-    const result = await rotateRefreshToken(input.refreshToken, requestMeta(req));
+    const result = await rotateRefreshToken(input.refreshToken, requestMeta(req), database);
     noStore(res);
     res.status(200).json({ success: true, data: result });
   } catch (error) { next(error); }
@@ -83,7 +83,7 @@ router.post("/refresh", async (req, res, next) => {
 
 router.post("/logout", authenticate, async (req, res, next) => {
   try {
-    await logout(req.auth);
+    await logout(req.auth, database);
     noStore(res);
     res.status(200).json({ success: true, data: { loggedOut: true } });
   } catch (error) { next(error); }
@@ -92,7 +92,7 @@ router.post("/logout", authenticate, async (req, res, next) => {
 router.post("/change-password", authenticate, async (req, res, next) => {
   try {
     const input = parseBody(changePasswordSchema, req.body);
-    const result = await changePassword({ userId: req.auth.userId, ...input }, requestMeta(req));
+    const result = await changePassword({ userId: req.auth.userId, ...input }, requestMeta(req), database);
     noStore(res);
     res.status(200).json({ success: true, data: result });
   } catch (error) { next(error); }
@@ -100,7 +100,7 @@ router.post("/change-password", authenticate, async (req, res, next) => {
 
 router.get("/me", authenticate, async (req, res, next) => {
   try {
-    const user = await db("users as u")
+    const user = await database("users as u")
       .leftJoin("user_profiles as p", "p.user_id", "u.id")
       .leftJoin("user_credentials as c", "c.user_id", "u.id")
       .select("u.id", "u.status", "p.first_name", "p.last_name", "c.must_change_password")
@@ -118,4 +118,4 @@ router.get("/me", authenticate, async (req, res, next) => {
   } catch (error) { next(error); }
 });
 
-export default router;
+  return router;\n}\n\nexport default createAuthRouter();
