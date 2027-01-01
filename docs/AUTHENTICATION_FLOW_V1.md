@@ -52,9 +52,11 @@ The registration endpoint creates a platform user and a profile, stores the nati
 1. Configure the required environment variables with real test-only secrets.
 2. Run `npm ci`.
 3. Run `npm test`.
-4. Run the PostgreSQL HTTP/API and service integration tests only with `NODE_ENV=test` and `DB_NAME=honarestan_auth_migration_test`. The HTTP API test runs inside a rollback-only transaction and leaves no fixtures behind.
+4. Run the PostgreSQL integration suite only with `NODE_ENV=test` and `DB_NAME=honarestan_auth_migration_test`.
 
-Do not point integration tests at the primary database. No migration is needed for this branch; it relies on the already-approved schema through migration 013.
+The HTTP/API test uses a rollback-only transaction. The dedicated multi-connection race test creates a disposable clone of the migration test database using PostgreSQL `CREATE DATABASE ... TEMPLATE`, connects to that clone through two independent Knex pools, and drops the clone in its cleanup path. It tests refresh-token contention/replay and atomic identifier/IP counter increments without leaving fixtures in the template database. The PostgreSQL role therefore needs permission to create and drop databases, and the template test database must have no active connections when the suite starts. If either precondition is not met, the race test fails before modifying the template database.
+
+Never point integration tests at the primary database. The suite explicitly refuses to run unless `NODE_ENV=test` and `DB_NAME=honarestan_auth_migration_test`. No migration is needed for this branch; it relies on the already-approved schema through migration 013.
 
 ## Current limitations before production
 
@@ -62,5 +64,5 @@ Do not point integration tests at the primary database. No migration is needed f
 - No OTP, email/phone verification, account recovery, administrator-created account flow, or membership-request workflow is included here.
 - The API should only be exposed over HTTPS in deployment.
 - The current refresh-token endpoint accepts the refresh token in a JSON body; clients must keep it in secure platform storage and never log it.
-- Refresh rotation uses a strict replay policy: if two overlapping requests present the same refresh token, one may rotate it and the other is treated as replay, revoking the session. Clients must serialize refresh operations (single-flight) to avoid accidental self-revocation. The integration suite exercises overlapping HTTP refresh requests, identifier throttling, and IP throttling across distinct identifiers. The HTTP API test uses a rollback-only transaction; it does not yet replace a dedicated multi-connection PostgreSQL race test.
+- Refresh rotation uses a strict replay policy: if two overlapping requests present the same refresh token, one may rotate it and the other is treated as replay, revoking the session. Clients must serialize refresh operations (single-flight) to avoid accidental self-revocation. The integration suite now verifies the race with two independent PostgreSQL pools and asserts that only one successor is created before replay revokes the session.
 - Expected 4xx client responses are not written to the application error console; server-side 5xx failures remain logged.
