@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-import { normalizeNationalId } from "../../src/services/identifier-normalization.js";
+import { normalizeNationalId, normalizeMobile } from "../../src/services/identifier-normalization.js";
 import { createIdentifierDigest } from "../../src/services/identifier-digest.js";
 import { parseIdentifierHmacKeyring } from "../../src/config/identifier-hmac-keys.js";
 
@@ -41,4 +41,18 @@ test("parses a versioned keyring and rejects short keys", () => {
     () => parseIdentifierHmacKeyring(JSON.stringify({ national_id: { "1": Buffer.alloc(16).toString("base64") } })),
     { code: "IDENTIFIER_KEY_CONFIGURATION_ERROR" }
   );
+});
+
+
+test("normalizes Iranian mobile numbers to canonical E.164 form", () => {
+  assert.equal(normalizeMobile("09123456789"), "+989123456789");
+  assert.equal(normalizeMobile("+989123456789"), "+989123456789");
+  assert.equal(normalizeMobile("0098 912 345 6789"), "+989123456789");
+  assert.equal(normalizeMobile("۰۹۱۲۳۴۵۶۷۸۹"), "+989123456789");
+});
+
+test("rejects malformed Iranian mobile numbers", () => {
+  for (const value of ["9123456789", "0912345678", "091234567890", "08123456789", "abc"]) {
+    assert.throws(() => normalizeMobile(value), { code: "INVALID_IDENTIFIER" });
+  }
 });
