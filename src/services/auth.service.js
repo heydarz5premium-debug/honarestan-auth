@@ -276,6 +276,11 @@ export async function rotateRefreshToken(rawToken, requestMeta = {}, database = 
     if (!session) return { invalid: true };
     const now = new Date();
 
+    // Revocation takes precedence over the used marker. Logout/password
+    // change may revoke an already-used parent token; presenting it later
+    // must not create a false replay alert.
+    if (token.revoked_at) return { invalid: true };
+
     if (token.used_at) {
       await revokeSession(trx, session.id, session.user_id, "refresh_token_reuse");
       await writeSecurityEvent({
@@ -285,10 +290,6 @@ export async function rotateRefreshToken(rawToken, requestMeta = {}, database = 
       }, trx);
       return { replay: true };
     }
-
-    // A token revoked by logout, password change, or session invalidation is
-    // invalid, but its presentation alone is not evidence of token replay.
-    if (token.revoked_at) return { invalid: true };
 
     const user = await trx("users").where({ id: session.user_id }).first();
     const credential = await trx("user_credentials").where({ user_id: session.user_id }).first();
