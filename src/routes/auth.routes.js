@@ -110,7 +110,7 @@ export function createAuthRouter({ database = db } = {}) {
         identityVerification = await startIdentityVerification({
           requestId: result.request.id,
           verificationKey: result.verificationKey
-        }, database);
+        }, database, requestMeta(req));
       } catch {
         // The scoped verification key is returned so the applicant can retry
         // provider initiation without creating a second registration request.
@@ -133,7 +133,7 @@ export function createAuthRouter({ database = db } = {}) {
     try {
       const { requestId } = parseParams(requestIdSchema, req.params);
       const { verificationKey } = parseBody(verificationStartSchema, req.body);
-      const result = await startIdentityVerification({ requestId, verificationKey }, database);
+      const result = await startIdentityVerification({ requestId, verificationKey }, database, requestMeta(req));
       noStore(res);
       res.status(202).json({ success: true, data: result });
     } catch (error) {
