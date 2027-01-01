@@ -244,12 +244,19 @@ test("PostgreSQL refresh rotation and login throttling are safe across independe
     };
     const sharedIp = "203.0.113.77";
 
-    await Promise.all(Array.from({ length: 48 }, (_, index) =>
-      recordFailedLogin(
-        { identifierDigest, ipAddress: sharedIp },
-        index % 2 === 0 ? databaseA : databaseB
+    const identifierAndIpWrites = await Promise.allSettled(
+      Array.from({ length: 48 }, (_, index) =>
+        recordFailedLogin(
+          { identifierDigest, ipAddress: sharedIp },
+          index % 2 === 0 ? databaseA : databaseB
+        )
       )
-    ));
+    );
+    assert.equal(
+      identifierAndIpWrites.filter((result) => result.status === "rejected").length,
+      0,
+      "All concurrent identifier/IP counter increments must commit successfully."
+    );
 
     const identifierBucket = await databaseA("login_rate_limits")
       .where({
@@ -286,20 +293,27 @@ test("PostgreSQL refresh rotation and login throttling are safe across independe
     // A second IP bucket receives failures for many distinct identifiers.
     // Its count must still be atomic and shared across those identities.
     const secondSharedIp = "203.0.113.78";
-    await Promise.all(Array.from({ length: 36 }, (_, index) => {
-      const digest = {
-        version: 1,
-        digest: createIdentifierDigest(
-          "national_id",
-          makeValidNationalId(),
-          identifierHmacKey
-        )
-      };
-      return recordFailedLogin(
-        { identifierDigest: digest, ipAddress: secondSharedIp },
-        index % 2 === 0 ? databaseA : databaseB
-      );
-    }));
+    const secondIpWrites = await Promise.allSettled(
+      Array.from({ length: 36 }, (_, index) => {
+        const digest = {
+          version: 1,
+          digest: createIdentifierDigest(
+            "national_id",
+            makeValidNationalId(),
+            identifierHmacKey
+          )
+        };
+        return recordFailedLogin(
+          { identifierDigest: digest, ipAddress: secondSharedIp },
+          index % 2 === 0 ? databaseA : databaseB
+        );
+      })
+    );
+    assert.equal(
+      secondIpWrites.filter((result) => result.status === "rejected").length,
+      0,
+      "All concurrent IP counter increments for distinct identifiers must commit successfully."
+    );
 
     const secondIpDigest = createHmac("sha256", ipHmacKey)
       .update("honarestan:login-rate-limit:ip:v1\\0", "utf8")
