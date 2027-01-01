@@ -75,6 +75,7 @@ CREATE TABLE public.registration_requests (
                 AND password_hash IS NULL
                 AND created_user_id IS NULL
                 AND decided_by IS NOT NULL
+                AND decision_actor_type IS NOT NULL
                 AND decision_actor_type IN ('platform_admin', 'school_admin')
                 AND decided_at IS NOT NULL
                 AND NULLIF(BTRIM(rejection_reason), '') IS NOT NULL
