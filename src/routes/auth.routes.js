@@ -16,6 +16,7 @@ import { AppError } from "../errors/app-error.js";
 
 const registerSchema = z.object({
   nationalId: z.string().min(1).max(64),
+  mobile: z.string().min(1).max(32),
   password: z.string().min(1).max(1024),
   schoolId: z.string().uuid(),
   roleIds: z.array(z.string().uuid()).min(1).max(20),
