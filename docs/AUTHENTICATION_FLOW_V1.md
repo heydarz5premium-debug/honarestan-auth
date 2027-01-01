@@ -80,7 +80,16 @@ After the first school membership is approved, additional school memberships fol
 
 The HTTP/API test uses a rollback-only transaction. The dedicated multi-connection race test creates a disposable clone of the migration test database using PostgreSQL `CREATE DATABASE ... TEMPLATE`, connects to that clone through two independent Knex pools, and drops the clone in its cleanup path. It tests refresh-token contention/replay, atomic identifier/IP counter increments across HMAC key rotation, successful-login clearing across retained identifier-key versions, and forwarded client-IP handling through an explicitly trusted proxy without leaving fixtures in the template database. The PostgreSQL role therefore needs permission to create and drop databases, and the template test database must have no active connections when the suite starts. If either precondition is not met, the race test fails before modifying the template database.
 
-Never point integration tests at the primary database. The suite explicitly refuses to run unless `NODE_ENV=test` and `DB_NAME=honarestan_auth_migration_test`. Migration 014 adds the pending registration-request tables. Apply it only to the dedicated migration test database before running the updated integration suite. Do not apply it to the primary database until separately approved.
+Never point integration tests at the primary database. The suite explicitly refuses to run unless `NODE_ENV=test` and `DB_NAME=honarestan_auth_migration_test`. Migration 014 adds the pending registration-request tables. Apply it only to the dedicated migration test database before running the updated integration suite. The `db:migrate:test` script refuses to run unless both `NODE_ENV=test` and `DB_NAME=honarestan_auth_migration_test` are set. In Windows CMD:
+
+```bat
+set NODE_ENV=test
+set DB_NAME=honarestan_auth_migration_test
+npm run db:migrate:test
+npm run db:migrate:list:test
+```
+
+Do not apply it to the primary database until separately approved.
 
 ## Current limitations before production
 
