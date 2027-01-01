@@ -318,7 +318,9 @@ export async function submitRegistrationRequest({
     });
   } catch (error) {
     if (error instanceof IdentifierAlreadyExistsError) throw error;
-    if (error.code === "23505") throw new IdentifierAlreadyExistsError();
+    if (error.code === "23505" && error.constraint === "uq_registration_request_digest_lookup") {
+      throw new IdentifierAlreadyExistsError();
+    }
     throw error;
   }
 }
