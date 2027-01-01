@@ -25,6 +25,8 @@ Set these values in the local `.env` file or a proper secret manager. Never comm
 - `IDENTIFIER_HMAC_KEYS_JSON`: versioned HMAC keyring; each national-ID key must be at least 32 random bytes, Base64 encoded.
 - `IDENTIFIER_ENCRYPTION_KEYS_JSON`: independent AES-256-GCM keyring; each key must be exactly 32 random bytes, Base64 encoded.
 - `IDENTIFIER_ENCRYPTION_ACTIVE_KEY_VERSION`: version used for new encrypted identifiers.
+- `LOGIN_RATE_LIMIT_IP_HMAC_KEYS_JSON`: independent, versioned HMAC keyring for IP rate-limit digests; each key must be at least 32 random bytes, Base64 encoded.
+- `LOGIN_RATE_LIMIT_IP_HMAC_ACTIVE_KEY_VERSION`: active IP rate-limit key version (defaults to `1`). Keep previous versions configured until their rate-limit rows have expired.
 
 The HMAC and encryption key material must be independent. Keep old key versions available while stored data still depends on them. The database registry in `user_identifier_hmac_keys` must contain exactly one `write_active` key for `national_id`; all non-retired versions must have corresponding secret material in the environment.
 
@@ -39,7 +41,7 @@ The application startup now fails closed if the access-token secret or identifie
 - Refresh rotation is transactional. Reuse of a previously used refresh token revokes the associated session and its refresh-token family; presenting a token revoked by logout or password change is rejected without being misclassified as replay, including a previously-used parent token revoked after rotation.
 - Session idle lifetime is 7 days; absolute lifetime is 30 days.
 - Changing a password increments `password_version` and revokes all active sessions.
-- Login failures are recorded in `login_attempts`; the current identifier-based threshold is 10 failures in 15 minutes.
+- Login failures are recorded in `login_attempts` and counted in `login_rate_limits` using atomic PostgreSQL upserts: 10 failures per identifier or 30 failures per IP in a 15-minute window trigger a 15-minute block. Identifier and IP digests use HMAC; raw identifiers are not used as rate-limit keys. Lookups retain configured non-retired HMAC versions during key rotation.
 
 ## Registration state
 
@@ -56,9 +58,9 @@ Do not point integration tests at the primary database. No migration is needed f
 
 ## Current limitations before production
 
-- The rate limiter currently counts failures by identifier; distributed IP-based throttling and shared cache coordination are not implemented.
+- Rate-limit state is shared through PostgreSQL, not an in-memory cache. Operational cleanup of expired `login_rate_limits` rows should be scheduled; the table can otherwise grow over time.
 - No OTP, email/phone verification, account recovery, administrator-created account flow, or membership-request workflow is included here.
 - The API should only be exposed over HTTPS in deployment.
 - The current refresh-token endpoint accepts the refresh token in a JSON body; clients must keep it in secure platform storage and never log it.
-- The current integration suite covers the HTTP registration/login/refresh/logout/password-change paths, basic refresh replay, and the used-parent-after-logout regression. A dedicated simultaneous-refresh concurrency test and distributed IP-based throttling test are still required before considering a merge.
+- Refresh rotation uses a strict replay policy: if two overlapping requests present the same refresh token, one may rotate it and the other is treated as replay, revoking the session. Clients must serialize refresh operations (single-flight) to avoid accidental self-revocation. The integration suite exercises overlapping HTTP refresh requests, identifier throttling, and IP throttling across distinct identifiers. The HTTP API test uses a rollback-only transaction; it does not yet replace a dedicated multi-connection PostgreSQL race test.
 - Expected 4xx client responses are not written to the application error console; server-side 5xx failures remain logged.
