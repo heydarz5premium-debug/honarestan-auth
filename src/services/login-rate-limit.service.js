@@ -75,7 +75,7 @@ function ipDigests(ipAddress) {
   }
   if (!isIP(normalized)) return [];
   const { keyring } = getIpKeyring();
-  return [...keyring.entries()].map(([version, key]) => ({
+  return [...keyring.entries()].sort(([left], [right]) => left - right).map(([version, key]) => ({
     subjectType: "ip",
     keyVersion: version,
     digest: createHmac("sha256", key)
@@ -89,7 +89,9 @@ function subjectsFor({ identifierDigest, identifierDigests = [], ipAddress }) {
   const identifierCandidates = identifierDigests.length
     ? identifierDigests
     : [identifierDigest];
-  const identifierSubjects = identifierCandidates.map((candidate) => ({
+  const identifierSubjects = [...identifierCandidates]
+    .sort((left, right) => left.version - right.version)
+    .map((candidate) => ({
     subjectType: "identifier",
     keyVersion: candidate.version,
     digest: candidate.digest,
