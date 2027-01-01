@@ -85,18 +85,21 @@ function ipDigests(ipAddress) {
   }));
 }
 
-function subjectsFor({ identifierDigest, ipAddress }) {
-  const subjects = [{
+function subjectsFor({ identifierDigest, identifierDigests = [], ipAddress }) {
+  const identifierCandidates = identifierDigests.length
+    ? identifierDigests
+    : [identifierDigest];
+  const identifierSubjects = identifierCandidates.map((candidate) => ({
     subjectType: "identifier",
-    keyVersion: identifierDigest.version,
-    digest: identifierDigest.digest,
+    keyVersion: candidate.version,
+    digest: candidate.digest,
     limit: IDENTIFIER_LIMIT
-  }];
-  const ips = ipDigests(ipAddress);
-  const activeVersion = Number(process.env.LOGIN_RATE_LIMIT_IP_HMAC_ACTIVE_KEY_VERSION || "1");
-  const activeIp = ips.find((item) => item.keyVersion === activeVersion);
-  if (activeIp) subjects.push(activeIp);
-  return subjects;
+  }));
+
+  // Increment every configured non-retired IP key version during rotation.
+  // This preserves the older bucket's accumulated failures until its window
+  // expires, while also creating the bucket for the new active key.
+  return [...identifierSubjects, ...ipDigests(ipAddress)];
 }
 
 export async function isLoginRateLimited({ identifierDigest, identifierDigests = [], ipAddress }, database) {
@@ -186,8 +189,8 @@ export async function resetIdentifierRateLimit(identifierDigests, database) {
   }
 }
 
-export async function recordFailedLogin({ identifierDigest, ipAddress }, database) {
-  const subjects = subjectsFor({ identifierDigest, ipAddress });
+export async function recordFailedLogin({ identifierDigest, identifierDigests = [], ipAddress }, database) {
+  const subjects = subjectsFor({ identifierDigest, identifierDigests, ipAddress });
   const now = new Date();
   await database.transaction(async (trx) => {
     for (const subject of subjects) await incrementSubject(trx, subject, now);
