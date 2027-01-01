@@ -24,6 +24,8 @@ exports.down = async function (knex) {
          OR EXISTS (
            SELECT 1 FROM public.registration_requests
            WHERE identity_verification_status = 'verified'
+              OR mobile_encrypted IS NOT NULL
+              OR verification_challenge_hash IS NOT NULL
          ) THEN
         RAISE EXCEPTION
           'Migration 016 rollback aborted: verification data or verified requests exist.';
