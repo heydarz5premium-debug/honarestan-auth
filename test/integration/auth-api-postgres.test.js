@@ -307,6 +307,13 @@ test("authentication HTTP API supports registration, login, refresh, logout and 
     assert.equal(await trx("registration_request_digests").where({
       request_id: registrationRequest.json.data.request.id
     }).count({ count: "*" }).first().then((row) => Number(row.count)), 1);
+    const storedPendingRequest = await trx("registration_requests")
+      .where({ id: registrationRequest.json.data.request.id })
+      .first();
+    assert.ok(Buffer.isBuffer(storedPendingRequest.mobile_encrypted));
+    assert.equal(storedPendingRequest.mobile_encryption_key_version, 1);
+    assert.equal(storedPendingRequest.verification_challenge_hash.length, 32);
+    assert.equal(storedPendingRequest.mobile_encrypted.toString("utf8").includes("09123456789"), false);
 
     const beforeApprovalLogin = await request(baseUrl, "/api/v1/auth/login", {
       method: "POST",
