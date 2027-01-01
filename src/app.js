@@ -4,9 +4,11 @@ import cors from "cors";
 
 import { env } from "./config/env.js";
 import healthRoutes from "./routes/health.routes.js";
-import authRoutes from "./routes/auth.routes.js";
+import { createAuthRouter } from "./routes/auth.routes.js";
+import db from "./config/database.js";
 import { errorHandler } from "./middlewares/error-handler.js";
 
+export function createApp({ database = db } = {}) {
 const app = express();
 
 app.disable("x-powered-by");
@@ -31,7 +33,7 @@ app.get("/", (req, res) => {
 });
 
 app.use("/api/v1/health", healthRoutes);
-app.use("/api/v1/auth", authRoutes);
+app.use("/api/v1/auth", createAuthRouter({ database }));
 
 app.use((req, res) => {
   res.status(404).json({
@@ -43,4 +45,8 @@ app.use((req, res) => {
 
 app.use(errorHandler);
 
+return app;
+}
+
+const app = createApp();
 export default app;
