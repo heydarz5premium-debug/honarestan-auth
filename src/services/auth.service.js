@@ -217,7 +217,11 @@ export async function login({ nationalId, password }, requestMeta = {}, database
       userId: identifier?.user_id || null, digest, ipAddress: requestMeta.ipAddress,
       userAgent: requestMeta.userAgent, result: "failure", failureReason: "invalid_credentials"
     }, database);
-    await incrementLoginRateLimit({ identifierDigest: digest, ipAddress: requestMeta.ipAddress }, database);
+    await incrementLoginRateLimit({
+      identifierDigest: digest,
+      identifierDigests: rateLimitDigests,
+      ipAddress: requestMeta.ipAddress
+    }, database);
     throw publicAuthError();
   }
 
@@ -234,7 +238,11 @@ export async function login({ nationalId, password }, requestMeta = {}, database
       userId: identifier.user_id, digest, ipAddress: requestMeta.ipAddress,
       userAgent: requestMeta.userAgent, result: "failure", failureReason: "invalid_credentials"
     }, database);
-    await incrementLoginRateLimit({ identifierDigest: digest, ipAddress: requestMeta.ipAddress }, database);
+    await incrementLoginRateLimit({
+      identifierDigest: digest,
+      identifierDigests: rateLimitDigests,
+      ipAddress: requestMeta.ipAddress
+    }, database);
     throw publicAuthError();
   }
 
@@ -247,7 +255,11 @@ export async function login({ nationalId, password }, requestMeta = {}, database
         userId: identifier.user_id, digest, ipAddress: requestMeta.ipAddress,
         userAgent: requestMeta.userAgent, result: "failure", failureReason: "account_unavailable"
       }, trx);
-      await incrementLoginRateLimit({ identifierDigest: digest, ipAddress: requestMeta.ipAddress }, trx);
+      await incrementLoginRateLimit({
+        identifierDigest: digest,
+        identifierDigests: rateLimitDigests,
+        ipAddress: requestMeta.ipAddress
+      }, trx);
       return null;
     }
     const tokens = await createSession(identifier.user_id, currentCredential.password_version, requestMeta, trx);
