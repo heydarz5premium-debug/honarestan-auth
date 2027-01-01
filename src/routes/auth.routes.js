@@ -3,13 +3,22 @@ import { z } from "zod";
 import db from "../config/database.js";
 import { createAuthenticate } from "../middlewares/authenticate.js";
 import {
-  registerAccount, login, rotateRefreshToken, logout, changePassword
+  login, rotateRefreshToken, logout, changePassword
 } from "../services/auth.service.js";
+import {
+  submitRegistrationRequest,
+  listPendingRegistrationRequests,
+  getPendingRegistrationRequest,
+  approveRegistrationRequest,
+  rejectRegistrationRequest
+} from "../services/registration.service.js";
 import { AppError } from "../errors/app-error.js";
 
 const registerSchema = z.object({
   nationalId: z.string().min(1).max(64),
   password: z.string().min(1).max(1024),
+  schoolId: z.string().uuid(),
+  roleIds: z.array(z.string().uuid()).min(1).max(20),
   firstName: z.string().trim().min(1).max(100).optional(),
   lastName: z.string().trim().min(1).max(100).optional()
 }).strict();
@@ -28,6 +37,14 @@ const changePasswordSchema = z.object({
   newPassword: z.string().min(1).max(1024)
 }).strict();
 
+const requestIdSchema = z.object({
+  requestId: z.string().uuid()
+}).strict();
+
+const rejectSchema = z.object({
+  reason: z.string().trim().min(1).max(1000)
+}).strict();
+
 function parseBody(schema, body) {
   const parsed = schema.safeParse(body);
   if (!parsed.success) {
@@ -35,6 +52,18 @@ function parseBody(schema, body) {
       code: "VALIDATION_ERROR",
       statusCode: 422,
       publicMessage: "اطلاعات ارسالی معتبر نیست."
+    });
+  }
+  return parsed.data;
+}
+
+function parseParams(schema, params) {
+  const parsed = schema.safeParse(params);
+  if (!parsed.success) {
+    throw new AppError("Request path parameters are invalid.", {
+      code: "VALIDATION_ERROR",
+      statusCode: 422,
+      publicMessage: "شناسه درخواست معتبر نیست."
     });
   }
   return parsed.data;
@@ -57,12 +86,14 @@ export function createAuthRouter({ database = db } = {}) {
   const router = Router();
   const authenticate = createAuthenticate(database);
 
+  // Public registration only creates a pending request. It never creates a
+  // user, claims a permanent identifier, or issues a session/token.
   router.post("/register", async (req, res, next) => {
     try {
       const input = parseBody(registerSchema, req.body);
-      const result = await registerAccount(input, requestMeta(req), database);
+      const result = await submitRegistrationRequest(input, requestMeta(req), database);
       noStore(res);
-      res.status(201).json({ success: true, data: result });
+      res.status(202).json({ success: true, data: result });
     } catch (error) {
       next(error);
     }
@@ -83,6 +114,62 @@ export function createAuthRouter({ database = db } = {}) {
     try {
       const input = parseBody(refreshSchema, req.body);
       const result = await rotateRefreshToken(input.refreshToken, requestMeta(req), database);
+      noStore(res);
+      res.status(200).json({ success: true, data: result });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  router.get("/registration-requests", authenticate, async (req, res, next) => {
+    try {
+      const requests = await listPendingRegistrationRequests({
+        actorUserId: req.auth.userId
+      }, database);
+      noStore(res);
+      res.status(200).json({ success: true, data: { requests } });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  router.get("/registration-requests/:requestId", authenticate, async (req, res, next) => {
+    try {
+      const { requestId } = parseParams(requestIdSchema, req.params);
+      const request = await getPendingRegistrationRequest({
+        actorUserId: req.auth.userId,
+        requestId
+      }, database);
+      noStore(res);
+      res.status(200).json({ success: true, data: { request } });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  router.post("/registration-requests/:requestId/approve", authenticate, async (req, res, next) => {
+    try {
+      const { requestId } = parseParams(requestIdSchema, req.params);
+      const result = await approveRegistrationRequest({
+        actorUserId: req.auth.userId,
+        requestId
+      }, requestMeta(req), database);
+      noStore(res);
+      res.status(200).json({ success: true, data: result });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  router.post("/registration-requests/:requestId/reject", authenticate, async (req, res, next) => {
+    try {
+      const { requestId } = parseParams(requestIdSchema, req.params);
+      const { reason } = parseBody(rejectSchema, req.body);
+      const result = await rejectRegistrationRequest({
+        actorUserId: req.auth.userId,
+        requestId,
+        reason
+      }, requestMeta(req), database);
       noStore(res);
       res.status(200).json({ success: true, data: result });
     } catch (error) {
