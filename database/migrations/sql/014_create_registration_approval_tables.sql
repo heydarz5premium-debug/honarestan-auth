@@ -149,7 +149,7 @@ INSERT INTO public.roles (
 VALUES
     ('platform_super_admin', 'مدیر ارشد', 'platform', TRUE, FALSE, 'active'),
     ('school_admin', 'مدیر هنرستان', 'school', TRUE, FALSE, 'active')
-ON CONFLICT ((LOWER(code))) DO NOTHING;
+ON CONFLICT DO NOTHING;
 
 DO $$
 BEGIN
