@@ -191,6 +191,13 @@ test("authentication HTTP API supports registration, login, refresh, logout and 
     });
     assert.equal(secondActiveSession.response.status, 200);
 
+    const wrongCurrentPassword = await request(baseUrl, "/api/v1/auth/change-password", {
+      method: "POST",
+      token: beforePasswordChange.json.data.accessToken,
+      body: { currentPassword: "Wrong-Current-Password-2027!", newPassword }
+    });
+    assert.equal(wrongCurrentPassword.response.status, 401);
+
     const unchangedPassword = await request(baseUrl, "/api/v1/auth/change-password", {
       method: "POST",
       token: beforePasswordChange.json.data.accessToken,
@@ -216,6 +223,11 @@ test("authentication HTTP API supports registration, login, refresh, logout and 
       token: secondActiveSession.json.data.accessToken
     });
     assert.equal(secondSessionAfterChange.response.status, 401);
+
+    const earlierParallelSessionAfterChange = await request(baseUrl, "/api/v1/auth/me", {
+      token: parallelLogin.json.data.accessToken
+    });
+    assert.equal(earlierParallelSessionAfterChange.response.status, 401);
 
     const oldPasswordLogin = await request(baseUrl, "/api/v1/auth/login", {
       method: "POST",
