@@ -13,7 +13,7 @@
     "db:migrate:make": "knex --knexfile ./knexfile.cjs --env development migrate:make",
     "db:rollback": "knex --knexfile ./knexfile.cjs --env development migrate:rollback",
     "db:seed": "knex --knexfile ./knexfile.cjs --env development seed:run",
-    "test": "node --test test/unit/identifier-encryption.test.js test/unit/identifier-hmac.test.js",
+    "test": "node --test test/unit/identifier-encryption.test.js test/unit/identifier-hmac.test.js test/unit/access-token.test.js test/unit/auth-password-policy.test.js",
     "test:integration": "node --test test/integration/identifier-hmac-postgres.test.js"
   },
   "dependencies": {
