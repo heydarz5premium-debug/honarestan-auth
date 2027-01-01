@@ -61,3 +61,18 @@ The application endpoint is:
 The adapter-specific signature is passed in the `x-provider-signature` header. The adapter is responsible for interpreting and validating that signature.
 
 The service stores a keyed fingerprint and normalized event metadata, not the raw callback payload.
+
+## Applicant status and retry
+
+The registration response includes a high-entropy `verificationKey`. The client
+must protect it like a request-scoped secret; it is not an access token,
+refresh token, or login session.
+
+- Retry provider initiation:
+  `POST /api/v1/auth/registration-requests/:requestId/identity-verification/start`
+- Poll request state:
+  `POST /api/v1/auth/registration-requests/:requestId/status`
+
+Both endpoints require the `verificationKey` in the JSON body and return no
+national ID, mobile number, password, provider reference, or session token.
+The database stores only a SHA-256 digest of the capability.
