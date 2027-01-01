@@ -304,6 +304,22 @@ export async function processIdentityVerificationCallback(
         });
       }
 
+      await trx("security_events").insert({
+        event_type: "identity_verification_callback_received",
+        severity: "info",
+        actor_user_id: null,
+        subject_user_id: null,
+        school_id: request.school_id,
+        ip_address: requestMeta.ipAddress || null,
+        user_agent: requestMeta.userAgent || null,
+        metadata: {
+          registration_request_id: request.id,
+          identity_verification_attempt_id: attempt.id,
+          provider_code: provider.code,
+          provider_event_id: callback.providerEventId
+        }
+      });
+
       await trx("identity_verification_events").insert({
         attempt_id: attempt.id,
         provider_code: provider.code,
