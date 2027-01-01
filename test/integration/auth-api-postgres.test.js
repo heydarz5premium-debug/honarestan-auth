@@ -153,7 +153,7 @@ test("authentication HTTP API supports registration, login, refresh, logout and 
       body: {}
     });
     assert.equal(logout.response.status, 200);
-    assert.equal(logout.json.data.data.loggedOut, true);
+    assert.equal(logout.json.data.loggedOut, true);
 
     const afterLogout = await request(baseUrl, "/api/v1/auth/me", {
       token: login.json.data.accessToken
@@ -173,7 +173,7 @@ test("authentication HTTP API supports registration, login, refresh, logout and 
       body: { currentPassword: password, newPassword }
     });
     assert.equal(changed.response.status, 200);
-    assert.equal(changed.json.data.data.sessionsRevoked, true);
+    assert.equal(changed.json.data.sessionsRevoked, true);
 
     const oldAccessAfterChange = await request(baseUrl, "/api/v1/auth/me", {
       token: beforePasswordChange.json.data.accessToken
