@@ -96,7 +96,6 @@ test("authentication HTTP API supports registration, login, refresh, logout and 
     // assignable school role inside this rollback-only transaction.
     const adminUserId = randomUUID();
     const adminNationalId = makeValidNationalId();
-    const adminRoleId = randomUUID();
     const schoolRoleId = randomUUID();
     const schoolId = randomUUID();
     const adminSessionId = randomUUID();
@@ -125,29 +124,22 @@ test("authentication HTTP API supports registration, login, refresh, logout and 
       verifiedAt: now
     }, trx);
 
-    await trx("roles").insert([
-      {
-        id: adminRoleId,
-        code: "platform_super_admin",
-        name: "Platform Super Admin",
-        scope_type: "platform",
-        is_system: true,
-        is_assignable: false,
-        status: "active"
-      },
-      {
-        id: schoolRoleId,
-        code: "integration_teacher",
-        name: "Integration Teacher",
-        scope_type: "school",
-        is_system: false,
-        is_assignable: true,
-        status: "active"
-      }
-    ]);
+    const platformAdminRole = await trx("roles")
+      .whereRaw("LOWER(code) = ?", ["platform_super_admin"])
+      .first();
+    assert.ok(platformAdminRole, "Migration 014 must create the canonical platform reviewer role.");
+    await trx("roles").insert({
+      id: schoolRoleId,
+      code: "integration_teacher",
+      name: "Integration Teacher",
+      scope_type: "school",
+      is_system: false,
+      is_assignable: true,
+      status: "active"
+    });
     await trx("platform_user_roles").insert({
       user_id: adminUserId,
-      role_id: adminRoleId,
+      role_id: platformAdminRole.id,
       scope_type: "platform",
       assigned_by: adminUserId,
       assignment_source: "admin",
