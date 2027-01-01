@@ -101,6 +101,22 @@ export async function startIdentityVerification(
       publicMessage: "این درخواست در وضعیت قابل تأیید هویت قرار ندارد."
     });
   }
+
+  if (new Date(preflight.expires_at) > new Date()) {
+    const activeAttempt = await database("identity_verification_attempts")
+      .where({ registration_request_id: requestId })
+      .whereIn("status", ["initiated", "pending"])
+      .andWhere("expires_at", ">", new Date())
+      .first();
+    if (activeAttempt) {
+      return {
+        attemptId: activeAttempt.id,
+        status: "pending",
+        expiresAt: activeAttempt.expires_at
+      };
+    }
+  }
+
   const preflightNationalId = decryptIdentifier({
     userId: requestId,
     identifierType: NATIONAL_ID_TYPE,
