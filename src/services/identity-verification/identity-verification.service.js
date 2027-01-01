@@ -142,11 +142,7 @@ export async function startIdentityVerification(
     const now = new Date();
     if (new Date(request.expires_at) <= now) {
       await expireRequest(trx, request, now);
-      throw new AppError("Registration request has expired.", {
-        code: "REGISTRATION_REQUEST_EXPIRED",
-        statusCode: 410,
-        publicMessage: "مهلت درخواست ثبت‌نام به پایان رسیده است."
-      });
+      return { expired: true };
     }
 
     const activeAttempt = await trx("identity_verification_attempts")
@@ -208,6 +204,14 @@ export async function startIdentityVerification(
       mobile
     };
   });
+
+  if (prepared.expired) {
+    throw new AppError("Registration request has expired.", {
+      code: "REGISTRATION_REQUEST_EXPIRED",
+      statusCode: 410,
+      publicMessage: "مهلت درخواست ثبت‌نام به پایان رسیده است."
+    });
+  }
 
   if (prepared.existing) {
     return {
