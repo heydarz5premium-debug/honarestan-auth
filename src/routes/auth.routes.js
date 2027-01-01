@@ -54,7 +54,11 @@ function noStore(res) {
   res.set("Pragma", "no-cache");
 }
 
-export function createAuthRouter({ database = db } = {}) {\n  const router = Router();\n  const authenticate = createAuthenticate(database);\n\n  router.post("/register", async (req, res, next) => {
+export function createAuthRouter({ database = db } = {}) {
+  const router = Router();
+  const authenticate = createAuthenticate(database);
+
+  router.post("/register", async (req, res, next) => {
   try {
     const input = parseBody(registerSchema, req.body);
     const result = await registerAccount(input, requestMeta(req), database);
@@ -118,4 +122,7 @@ router.get("/me", authenticate, async (req, res, next) => {
   } catch (error) { next(error); }
 });
 
-  return router;\n}\n\nexport default createAuthRouter();
+  return router;
+}
+
+export default createAuthRouter();
