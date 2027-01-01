@@ -196,7 +196,7 @@ export function createAuthRouter({ database = db } = {}) {
       const request = await getPendingRegistrationRequest({
         actorUserId: req.auth.userId,
         requestId
-      }, database);
+      }, requestMeta(req), database);
       noStore(res);
       res.status(200).json({ success: true, data: { request } });
     } catch (error) {
