@@ -245,16 +245,106 @@ test("PostgreSQL refresh rotation and login throttling are safe across independe
       await import("../../src/services/login-rate-limit.service.js");
     const { createIdentifierDigest } =
       await import("../../src/services/identifier-digest.js");
-    const identifierDigest = {
-      version: 1,
-      digest: createIdentifierDigest("national_id", makeValidNationalId(), identifierHmacKey)
-    };
+    const identifierValue = makeValidNationalId();
+    const identifierDigests = [
+      {
+        version: 1,
+        digest: createIdentifierDigest("national_id", identifierValue, identifierHmacKeyV1)
+      },
+      {
+        version: 2,
+        digest: createIdentifierDigest("national_id", identifierValue, identifierHmacKeyV2)
+      }
+    ];
+    const identifierDigest = identifierDigests[1];
     const sharedIp = "203.0.113.77";
+
+    // Rotation continuity: old buckets are close to their limits before the
+    // new key becomes active. One failure must increment both versions.
+    const rotationIdentifier = makeValidNationalId();
+    const rotationIdentifierDigests = [
+      {
+        version: 1,
+        digest: createIdentifierDigest("national_id", rotationIdentifier, identifierHmacKeyV1)
+      },
+      {
+        version: 2,
+        digest: createIdentifierDigest("national_id", rotationIdentifier, identifierHmacKeyV2)
+      }
+    ];
+    const rotationIp = "203.0.113.76";
+    const rotationNow = new Date();
+    const priorWindowStart = new Date(rotationNow.getTime() - 60_000);
+    const priorAttemptAt = new Date(rotationNow.getTime() - 1_000);
+    const priorIpDigest = createHmac("sha256", ipHmacKeyV1)
+      .update("honarestan:login-rate-limit:ip:v1\0", "utf8")
+      .update(rotationIp, "utf8").digest();
+
+    await databaseA("login_rate_limits").insert([
+      {
+        id: randomBytes(16).toString("hex"),
+        subject_type: "identifier",
+        subject_digest: rotationIdentifierDigests[0].digest,
+        key_version: 1,
+        window_started_at: priorWindowStart,
+        attempt_count: 9,
+        last_attempt_at: priorAttemptAt,
+        updated_at: priorAttemptAt
+      },
+      {
+        id: randomBytes(16).toString("hex"),
+        subject_type: "ip",
+        subject_digest: priorIpDigest,
+        key_version: 1,
+        window_started_at: priorWindowStart,
+        attempt_count: 29,
+        last_attempt_at: priorAttemptAt,
+        updated_at: priorAttemptAt
+      }
+    ]);
+
+    await recordFailedLogin({
+      identifierDigest: rotationIdentifierDigests[1],
+      identifierDigests: rotationIdentifierDigests,
+      ipAddress: rotationIp
+    }, databaseA);
+
+    const rotatedIdentifierOldBucket = await databaseA("login_rate_limits")
+      .where({
+        subject_type: "identifier",
+        subject_digest: rotationIdentifierDigests[0].digest,
+        key_version: 1
+      }).first();
+    const rotatedIdentifierNewBucket = await databaseA("login_rate_limits")
+      .where({
+        subject_type: "identifier",
+        subject_digest: rotationIdentifierDigests[1].digest,
+        key_version: 2
+      }).first();
+    assert.equal(rotatedIdentifierOldBucket.attempt_count, 10);
+    assert.ok(rotatedIdentifierOldBucket.blocked_until);
+    assert.equal(rotatedIdentifierNewBucket.attempt_count, 1);
+
+    const rotatedIpNewDigest = createHmac("sha256", ipHmacKeyV2)
+      .update("honarestan:login-rate-limit:ip:v1\0", "utf8")
+      .update(rotationIp, "utf8").digest();
+    const rotatedIpOldBucket = await databaseA("login_rate_limits")
+      .where({ subject_type: "ip", subject_digest: priorIpDigest, key_version: 1 }).first();
+    const rotatedIpNewBucket = await databaseA("login_rate_limits")
+      .where({ subject_type: "ip", subject_digest: rotatedIpNewDigest, key_version: 2 }).first();
+    assert.equal(rotatedIpOldBucket.attempt_count, 30);
+    assert.ok(rotatedIpOldBucket.blocked_until);
+    assert.equal(rotatedIpNewBucket.attempt_count, 1);
+    assert.equal(await isLoginRateLimited({
+      identifierDigest: rotationIdentifierDigests[1],
+      identifierDigests: rotationIdentifierDigests,
+      ipAddress: rotationIp
+    }, databaseA), true);
 
     const identifierAndIpWrites = await Promise.allSettled(
       Array.from({ length: 48 }, (_, index) =>
         recordFailedLogin(
-          { identifierDigest, ipAddress: sharedIp },
+          { identifierDigest, identifierDigests, ipAddress: sharedIp },
           index % 2 === 0 ? databaseA : databaseB
         )
       )
@@ -265,33 +355,34 @@ test("PostgreSQL refresh rotation and login throttling are safe across independe
       "All concurrent identifier/IP counter increments must commit successfully."
     );
 
-    const identifierBucket = await databaseA("login_rate_limits")
-      .where({
-        subject_type: "identifier",
-        subject_digest: identifierDigest.digest,
-        key_version: 1
-      })
-      .first();
-    assert.equal(identifierBucket.attempt_count, 48);
-    assert.ok(identifierBucket.blocked_until);
+    for (const candidate of identifierDigests) {
+      const identifierBucket = await databaseA("login_rate_limits")
+        .where({
+          subject_type: "identifier",
+          subject_digest: candidate.digest,
+          key_version: candidate.version
+        }).first();
+      assert.equal(identifierBucket.attempt_count, 48);
+      assert.ok(identifierBucket.blocked_until);
+    }
 
-    const sharedIpDigest = createHmac("sha256", ipHmacKey)
-      .update("honarestan:login-rate-limit:ip:v1\0", "utf8")
-      .update(sharedIp, "utf8")
-      .digest();
-    const ipBucket = await databaseA("login_rate_limits")
-      .where({
-        subject_type: "ip",
-        subject_digest: sharedIpDigest,
-        key_version: 1
-      })
-      .first();
-    assert.equal(ipBucket.attempt_count, 48);
-    assert.ok(ipBucket.blocked_until);
+    for (const [index, key] of [ipHmacKeyV1, ipHmacKeyV2].entries()) {
+      const sharedIpDigest = createHmac("sha256", key)
+        .update("honarestan:login-rate-limit:ip:v1\0", "utf8")
+        .update(sharedIp, "utf8").digest();
+      const ipBucket = await databaseA("login_rate_limits")
+        .where({
+          subject_type: "ip",
+          subject_digest: sharedIpDigest,
+          key_version: index + 1
+        }).first();
+      assert.equal(ipBucket.attempt_count, 48);
+      assert.ok(ipBucket.blocked_until);
+    }
     assert.equal(
       await isLoginRateLimited({
         identifierDigest,
-        identifierDigests: [identifierDigest],
+        identifierDigests,
         ipAddress: sharedIp
       }, databaseA),
       true
