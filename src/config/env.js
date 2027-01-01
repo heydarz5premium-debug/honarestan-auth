@@ -51,6 +51,9 @@ export const env = Object.freeze({
   appName: process.env.APP_NAME || "Honarestan Authentication Service",
   appHost: process.env.APP_HOST || "127.0.0.1",
   appPort: readInteger("APP_PORT", 3000, { min: 1, max: 65535 }),
+  registrationRequestTtlHours: readInteger("REGISTRATION_REQUEST_TTL_HOURS", 48, { min: 1, max: 720 }),
+  argon2MaxConcurrency: readInteger("ARGON2_MAX_CONCURRENCY", 4, { min: 1, max: 32 }),
+  argon2MaxQueue: readInteger("ARGON2_MAX_QUEUE", 16, { min: 0, max: 256 }),
   clientOrigins: readOrigins(),
   trustedProxyCidrs: Object.freeze(parseTrustedProxyCidrs(process.env.TRUST_PROXY_CIDRS)),
   database: Object.freeze({
