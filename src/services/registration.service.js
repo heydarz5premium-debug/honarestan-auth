@@ -41,12 +41,29 @@ async function lockNationalIdType(trx) {
 }
 
 async function loadNationalIdDigestCandidates(trx, normalizedId) {
-  const rows = await trx("user_identifier_hmac_keys")
+  const allRows = await trx("user_identifier_hmac_keys")
     .select("key_version", "key_state")
     .where({ identifier_type: NATIONAL_ID_TYPE })
-    .whereNot({ key_state: "retired" })
     .orderBy("key_version", "asc");
 
+  const retiredVersions = allRows
+    .filter((row) => row.key_state === "retired")
+    .map((row) => Number(row.key_version));
+  if (retiredVersions.length) {
+    const stalePendingDigest = await trx("registration_request_digests")
+      .where({ identifier_type: NATIONAL_ID_TYPE })
+      .whereIn("hmac_key_version", retiredVersions)
+      .first();
+    if (stalePendingDigest) {
+      throw new AppError("A retired HMAC key is still referenced by a pending registration request.", {
+        code: "REGISTRATION_HMAC_ROTATION_BLOCKED",
+        statusCode: 503,
+        publicMessage: "برای ادامه ثبت‌نام، وضعیت چرخش کلید شناسه باید بررسی شود."
+      });
+    }
+  }
+
+  const rows = allRows.filter((row) => row.key_state !== "retired");
   const active = rows.filter((row) => row.key_state === "write_active");
   if (active.length !== 1) {
     throw new AppError("Exactly one write-active national ID HMAC key is required.", {
