@@ -331,7 +331,8 @@ export async function listPendingRegistrationRequests({ actorUserId }, database 
         "r.name as role_name"
       )
       .where("rr.status", "pending")
-      .orderBy("rr.created_at", "asc");
+      .orderBy("rr.created_at", "asc")
+      .limit(100);
 
     if (schoolIds) query.whereIn("rr.school_id", schoolIds);
 
