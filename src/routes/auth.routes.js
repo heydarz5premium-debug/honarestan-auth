@@ -13,6 +13,10 @@ import {
   rejectRegistrationRequest
 } from "../services/registration.service.js";
 import { AppError } from "../errors/app-error.js";
+import {
+  startIdentityVerification,
+  processIdentityVerificationCallback
+} from "../services/identity-verification/identity-verification.service.js";
 
 const registerSchema = z.object({
   nationalId: z.string().min(1).max(64),
@@ -44,6 +48,10 @@ const requestIdSchema = z.object({
 
 const rejectSchema = z.object({
   reason: z.string().trim().min(1).max(1000)
+}).strict();
+
+const verificationStartSchema = z.object({
+  verificationKey: z.string().min(40).max(60)
 }).strict();
 
 function parseBody(schema, body) {
@@ -97,8 +105,52 @@ export function createAuthRouter({ database = db } = {}) {
     try {
       const input = parseBody(registerSchema, req.body);
       const result = await submitRegistrationRequest(input, requestMeta(req), database);
+      let identityVerification;
+      try {
+        identityVerification = await startIdentityVerification({
+          requestId: result.request.id,
+          verificationKey: result.verificationKey
+        }, database);
+      } catch {
+        // The scoped verification key is returned so the applicant can retry
+        // provider initiation without creating a second registration request.
+        identityVerification = { status: "not_started", retryAvailable: true };
+      }
+      noStore(res);
+      res.status(202).json({
+        success: true,
+        data: { ...result, identityVerification }
+      });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+
+  // Public retry endpoint protected by the one-time registration capability.
+  // This is not an authenticated session and cannot access any other API.
+  router.post("/registration-requests/:requestId/identity-verification/start", async (req, res, next) => {
+    try {
+      const { requestId } = parseParams(requestIdSchema, req.params);
+      const { verificationKey } = parseBody(verificationStartSchema, req.body);
+      const result = await startIdentityVerification({ requestId, verificationKey }, database);
       noStore(res);
       res.status(202).json({ success: true, data: result });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  // Provider callbacks are accepted only after adapter-specific signature
+  // verification over the exact raw request bytes.
+  router.post("/identity-verification/callback", async (req, res, next) => {
+    try {
+      const result = await processIdentityVerificationCallback({
+        rawBody: req.rawBody,
+        signature: req.get("x-provider-signature")
+      }, database, requestMeta(req));
+      noStore(res);
+      res.status(200).json({ success: true, data: result });
     } catch (error) {
       next(error);
     }
