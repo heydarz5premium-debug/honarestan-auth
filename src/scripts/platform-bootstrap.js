@@ -1,6 +1,5 @@
 import "dotenv/config";
-import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
-import { readFile } from "node:fs/promises";
+import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import db from "../config/database.js";
 import { normalizeIdentifier } from "../services/identifier-normalization.js";
 import { validatePassword, hashPassword } from "../services/auth.service.js";
@@ -101,7 +100,7 @@ async function completeBootstrap() {
   }
   validatePassword(password, nationalId);
   const passwordHash = await hashPassword(password);
-  const userId = cryptoRandomUuid();
+  const userId = randomUUID();
   const encrypted = encryptIdentifier({
     userId,
     identifierType: "national_id",
@@ -202,13 +201,6 @@ async function completeBootstrap() {
   });
 
   process.stdout.write("Platform super administrator bootstrap completed successfully.\\n");
-}
-
-function cryptoRandomUuid() {
-  return randomBytes(16).toString("hex").replace(
-    /^(.{8})(.{4})(.{4})(.{4})(.{12})$/,
-    "$1-$2-$3-$4-$5"
-  );
 }
 
 try {
