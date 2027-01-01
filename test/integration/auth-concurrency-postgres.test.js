@@ -182,7 +182,6 @@ test("PostgreSQL refresh rotation and login throttling are safe across independe
     // assignable role, then submit and approve a registration request.
     const adminUserId = randomUUID();
     const adminNationalId = makeValidNationalId();
-    const adminRoleId = randomUUID();
     const schoolRoleId = randomUUID();
     const schoolId = randomUUID();
     const adminSessionId = randomUUID();
@@ -211,29 +210,22 @@ test("PostgreSQL refresh rotation and login throttling are safe across independe
       verifiedAt: now
     }, databaseA);
 
-    await databaseA("roles").insert([
-      {
-        id: adminRoleId,
-        code: "platform_super_admin",
-        name: "Platform Super Admin",
-        scope_type: "platform",
-        is_system: true,
-        is_assignable: false,
-        status: "active"
-      },
-      {
-        id: schoolRoleId,
-        code: "integration_teacher",
-        name: "Integration Teacher",
-        scope_type: "school",
-        is_system: false,
-        is_assignable: true,
-        status: "active"
-      }
-    ]);
+    const platformAdminRole = await databaseA("roles")
+      .whereRaw("LOWER(code) = ?", ["platform_super_admin"])
+      .first();
+    assert.ok(platformAdminRole, "Migration 014 must create the canonical platform reviewer role.");
+    await databaseA("roles").insert({
+      id: schoolRoleId,
+      code: "integration_teacher",
+      name: "Integration Teacher",
+      scope_type: "school",
+      is_system: false,
+      is_assignable: true,
+      status: "active"
+    });
     await databaseA("platform_user_roles").insert({
       user_id: adminUserId,
-      role_id: adminRoleId,
+      role_id: platformAdminRole.id,
       scope_type: "platform",
       assigned_by: adminUserId,
       assignment_source: "admin",
