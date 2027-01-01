@@ -134,6 +134,7 @@ export async function consumeRegistrationRateLimit(
   const expiresAt = new Date(windowStartMs + (windowSeconds + blockSeconds) * 1000);
   const blockedUntil = new Date(now.getTime() + blockSeconds * 1000);
 
+  let rateLimited = false;
   await database.transaction(async (trx) => {
     for (const subject of subjects) {
       const result = await trx("registration_rate_limit_buckets")
@@ -170,14 +171,18 @@ export async function consumeRegistrationRateLimit(
       const row = result[0];
       if (Number(row.request_count) > subject.limit ||
           (row.blocked_until && new Date(row.blocked_until) > now)) {
-        throw new AppError("Registration rate limit exceeded.", {
-          code: "REGISTRATION_RATE_LIMITED",
-          statusCode: 429,
-          publicMessage: "تعداد درخواست‌های ثبت‌نام بیش از حد مجاز است؛ کمی بعد دوباره تلاش کنید."
-        });
+        rateLimited = true;
       }
     }
   });
+
+  if (rateLimited) {
+    throw new AppError("Registration rate limit exceeded.", {
+      code: "REGISTRATION_RATE_LIMITED",
+      statusCode: 429,
+      publicMessage: "تعداد درخواست‌های ثبت‌نام بیش از حد مجاز است؛ کمی بعد دوباره تلاش کنید."
+    });
+  }
 }
 
 export function assertRegistrationRateLimitConfiguration() {
