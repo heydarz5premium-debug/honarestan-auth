@@ -101,7 +101,7 @@ async function identifierRateLimitDigests(value, database = db) {
     .where({ identifier_type: "national_id" })
     .whereNot({ key_state: "retired" });
   const keyring = getIdentifierHmacKeyring().get("national_id");
-  return rows.map((row) => {
+  return [...rows].sort((left, right) => Number(left.key_version) - Number(right.key_version)).map((row) => {
     const version = Number(row.key_version);
     const key = keyring?.get(version);
     if (!key) {
