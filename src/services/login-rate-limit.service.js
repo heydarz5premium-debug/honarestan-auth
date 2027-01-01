@@ -133,22 +133,23 @@ async function incrementSubject(trx, subject, now) {
        window_started_at, attempt_count, blocked_until,
        last_attempt_at, updated_at
      )
-     VALUES (?, ?, ?, ?, ?, 1,
-       CASE WHEN ? >= ? THEN ? ELSE NULL END, ?, ?)
+     VALUES (?, ?, ?, ?, ?::timestamptz, 1,
+       CASE WHEN ? >= ? THEN ?::timestamptz ELSE NULL::timestamptz END,
+       ?::timestamptz, ?::timestamptz)
      ON CONFLICT (subject_type, subject_digest, key_version)
      DO UPDATE SET
        attempt_count = CASE
-         WHEN login_rate_limits.window_started_at <= ? THEN 1
+         WHEN login_rate_limits.window_started_at <= ?::timestamptz THEN 1
          ELSE login_rate_limits.attempt_count + 1
        END,
        window_started_at = CASE
-         WHEN login_rate_limits.window_started_at <= ? THEN ?
+         WHEN login_rate_limits.window_started_at <= ?::timestamptz THEN ?::timestamptz
          ELSE login_rate_limits.window_started_at
        END,
        blocked_until = CASE
-         WHEN login_rate_limits.window_started_at <= ? THEN
-           CASE WHEN ? >= ? THEN ? ELSE NULL END
-         WHEN login_rate_limits.attempt_count + 1 >= ? THEN ?
+         WHEN login_rate_limits.window_started_at <= ?::timestamptz THEN
+           CASE WHEN ? >= ? THEN ?::timestamptz ELSE NULL::timestamptz END
+         WHEN login_rate_limits.attempt_count + 1 >= ? THEN ?::timestamptz
          ELSE login_rate_limits.blocked_until
        END,
        last_attempt_at = EXCLUDED.last_attempt_at,
