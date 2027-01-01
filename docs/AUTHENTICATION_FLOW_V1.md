@@ -41,7 +41,7 @@ The application startup now fails closed if the access-token secret, identifier 
 - Refresh rotation is transactional. Reuse of a previously used refresh token revokes the associated session and its refresh-token family; presenting a token revoked by logout or password change is rejected without being misclassified as replay, including a previously-used parent token revoked after rotation.
 - Session idle lifetime is 7 days; absolute lifetime is 30 days.
 - Changing a password increments `password_version` and revokes all active sessions.
-- Login failures are recorded in `login_attempts` and counted in `login_rate_limits` using atomic PostgreSQL upserts: 10 failures per identifier or 30 failures per IP in a 15-minute window trigger a 15-minute block. Identifier and IP digests use HMAC; raw identifiers are not used as rate-limit keys. Lookups retain configured non-retired HMAC versions during key rotation.
+- Login failures are recorded in `login_attempts` and counted in `login_rate_limits` using atomic PostgreSQL upserts: 10 failures per identifier or 30 failures per IP in a 15-minute window trigger a 15-minute block. Identifier and IP digests use HMAC; raw identifiers are not used as rate-limit keys. A successful login clears that identifier's failure bucket but does not clear the shared IP bucket. Lookups retain configured non-retired HMAC versions during key rotation.
 
 ## Registration state
 
