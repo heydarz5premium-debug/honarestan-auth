@@ -103,8 +103,23 @@ CREATE UNIQUE INDEX uq_identity_event_provider_event_id
 CREATE INDEX idx_identity_event_attempt_received
   ON public.identity_verification_events (attempt_id, received_at DESC);
 
+-- The mobile number is collected at verification initiation and stored only
+-- as an authenticated-encryption envelope. It is not part of the public
+-- registration payload and is never persisted as plaintext.
 ALTER TABLE public.registration_requests
+  ADD COLUMN mobile_encrypted BYTEA,
+  ADD COLUMN mobile_encryption_key_version SMALLINT,
   ADD COLUMN identity_verification_attempt_id UUID;
+
+ALTER TABLE public.registration_requests
+  ADD CONSTRAINT chk_registration_request_mobile_encryption
+  CHECK (
+    (mobile_encrypted IS NULL AND mobile_encryption_key_version IS NULL)
+    OR
+    (mobile_encrypted IS NOT NULL
+      AND octet_length(mobile_encrypted) > 0
+      AND mobile_encryption_key_version > 0)
+  );
 
 ALTER TABLE public.registration_requests
   ADD CONSTRAINT fk_registration_request_verified_attempt
