@@ -1,5 +1,6 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import db from "../config/database.js";
+import { env } from "../config/env.js";
 import { AppError, IdentifierAlreadyExistsError } from "../errors/app-error.js";
 import { getIdentifierHmacKeyring } from "../config/identifier-hmac-keys.js";
 import { createIdentifierDigest } from "./identifier-digest.js";
@@ -301,7 +302,7 @@ export async function submitRegistrationRequest({
         first_name: firstName || null,
         last_name: lastName || null,
         status: "pending",
-        expires_at: new Date(now.getTime() + 48 * 60 * 60 * 1000),
+        expires_at: new Date(now.getTime() + env.registrationRequestTtlHours * 60 * 60 * 1000),
         created_at: now,
         updated_at: now
       });
