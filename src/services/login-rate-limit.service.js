@@ -64,24 +64,25 @@ function getIpKeyring() {
       publicMessage: "پیکربندی امنیتی ورود کامل نیست."
     });
   }
-  return { activeVersion, activeKey };
+  return { activeVersion, activeKey, keyring: cachedKeyring };
 }
 
-function ipDigest(ipAddress) {
-  if (typeof ipAddress !== "string") return null;
+function ipDigests(ipAddress) {
+  if (typeof ipAddress !== "string") return [];
   let normalized = ipAddress.trim().toLowerCase();
   if (normalized.startsWith("::ffff:") && isIP(normalized.slice(7)) === 4) {
     normalized = normalized.slice(7);
   }
-  if (!isIP(normalized)) return null;
-  const { activeVersion, activeKey } = getIpKeyring();
-  return {
+  if (!isIP(normalized)) return [];
+  const { keyring } = getIpKeyring();
+  return [...keyring.entries()].map(([version, key]) => ({
     subjectType: "ip",
-    keyVersion: activeVersion,
-    digest: createHmac("sha256", activeKey)
+    keyVersion: version,
+    digest: createHmac("sha256", key)
       .update("honarestan:login-rate-limit:ip:v1\\0", "utf8")
-      .update(normalized, "utf8").digest()
-  };
+      .update(normalized, "utf8").digest(),
+    limit: IP_LIMIT
+  }));
 }
 
 function subjectsFor({ identifierDigest, ipAddress }) {
@@ -91,13 +92,22 @@ function subjectsFor({ identifierDigest, ipAddress }) {
     digest: identifierDigest.digest,
     limit: IDENTIFIER_LIMIT
   }];
-  const ip = ipDigest(ipAddress);
-  if (ip) subjects.push({ ...ip, limit: IP_LIMIT });
+  const ips = ipDigests(ipAddress);
+  const activeVersion = Number(process.env.LOGIN_RATE_LIMIT_IP_HMAC_ACTIVE_KEY_VERSION || "1");
+  const activeIp = ips.find((item) => item.keyVersion === activeVersion);
+  if (activeIp) subjects.push(activeIp);
   return subjects;
 }
 
 export async function isLoginRateLimited({ identifierDigest, ipAddress }, database) {
-  const subjects = subjectsFor({ identifierDigest, ipAddress });
+  const subjects = [
+    {
+      subjectType: "identifier",
+      keyVersion: identifierDigest.version,
+      digest: identifierDigest.digest
+    },
+    ...ipDigests(ipAddress)
+  ];
   const now = new Date();
   for (const subject of subjects) {
     const row = await database("login_rate_limits")
