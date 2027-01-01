@@ -151,7 +151,7 @@ async function createSession(userId, credentialVersion, requestMeta = {}, trx = 
   };
 }
 
-export async function registerAccount({ nationalId, password, firstName = null, lastName = null }, requestMeta = {}) {
+export async function registerAccount({ nationalId, password, firstName = null, lastName = null }, requestMeta = {}, database = db) {
   const normalizedId = normalizeIdentifier("national_id", nationalId);
   validatePassword(password, normalizedId);
   const passwordHash = await argon2.hash(password, PASSWORD_OPTIONS);
@@ -159,7 +159,7 @@ export async function registerAccount({ nationalId, password, firstName = null, 
   const encrypted = encryptIdentifier({ userId, value: normalizedId });
 
   try {
-    return await db.transaction(async (trx) => {
+    return await database.transaction(async (trx) => {
       await trx("users").insert({ id: userId, status: "active" });
       await trx("user_credentials").insert({
         user_id: userId, password_hash: passwordHash,
@@ -190,26 +190,26 @@ export async function registerAccount({ nationalId, password, firstName = null, 
   }
 }
 
-export async function login({ nationalId, password }, requestMeta = {}) {
+export async function login({ nationalId, password }, requestMeta = {}, database = db) {
   const normalizedId = normalizeIdentifier("national_id", nationalId);
   if (typeof password !== "string" || password.length === 0 || password.length > 1024) throw publicAuthError();
-  const digest = await identifierDigest(normalizedId);
-  if (await isRateLimited(digest)) {
-    await writeLoginAttempt({ digest, ipAddress: requestMeta.ipAddress, userAgent: requestMeta.userAgent, result: "blocked", failureReason: "rate_limited" });
+  const digest = await identifierDigest(normalizedId, database);
+  if (await isRateLimited(digest, database)) {
+    await writeLoginAttempt({ digest, ipAddress: requestMeta.ipAddress, userAgent: requestMeta.userAgent, result: "blocked", failureReason: "rate_limited" }, database);
     throw publicAuthError(429);
   }
 
-  const identifier = await findIdentifierByValue({ value: normalizedId });
+  const identifier = await findIdentifierByValue({ value: normalizedId }, database);
   if (!identifier || identifier.user_status !== "active") {
     await performDummyPasswordCheck(password);
     await writeLoginAttempt({
       userId: identifier?.user_id || null, digest, ipAddress: requestMeta.ipAddress,
       userAgent: requestMeta.userAgent, result: "failure", failureReason: "invalid_credentials"
-    });
+    }, database);
     throw publicAuthError();
   }
 
-  const credential = await db("user_credentials").where({ user_id: identifier.user_id }).first();
+  const credential = await database("user_credentials").where({ user_id: identifier.user_id }).first();
   let verified = false;
   if (credential?.password_hash) {
     try { verified = await argon2.verify(credential.password_hash, password); }
@@ -221,11 +221,11 @@ export async function login({ nationalId, password }, requestMeta = {}) {
     await writeLoginAttempt({
       userId: identifier.user_id, digest, ipAddress: requestMeta.ipAddress,
       userAgent: requestMeta.userAgent, result: "failure", failureReason: "invalid_credentials"
-    });
+    }, database);
     throw publicAuthError();
   }
 
-  const result = await db.transaction(async (trx) => {
+  const result = await database.transaction(async (trx) => {
     const currentUser = await trx("users").where({ id: identifier.user_id }).forUpdate().first();
     const currentCredential = await trx("user_credentials").where({ user_id: identifier.user_id }).forUpdate().first();
     if (!currentUser || currentUser.status !== "active" || !currentCredential ||
@@ -267,9 +267,9 @@ async function revokeSession(trx, sessionId, userId, reason) {
   });
 }
 
-export async function rotateRefreshToken(rawToken, requestMeta = {}) {
+export async function rotateRefreshToken(rawToken, requestMeta = {}, database = db) {
   if (typeof rawToken !== "string" || rawToken.length < 32 || rawToken.length > 256) throw publicAuthError();
-  const outcome = await db.transaction(async (trx) => {
+  const outcome = await database.transaction(async (trx) => {
     const token = await trx("refresh_tokens").where({ token_hash: tokenHash(rawToken) }).forUpdate().first();
     if (!token) return { invalid: true };
     const session = await trx("user_sessions").where({ id: token.session_id }).forUpdate().first();
@@ -329,24 +329,24 @@ export async function rotateRefreshToken(rawToken, requestMeta = {}) {
   return outcome;
 }
 
-export async function logout({ userId, sessionId }) {
-  await db.transaction(async (trx) => {
+export async function logout({ userId, sessionId }, database = db) {
+  await database.transaction(async (trx) => {
     await revokeSession(trx, sessionId, userId, "user_logout");
     await writeSecurityEvent({ eventType: "logout", userId, sessionId }, trx);
   });
   return { success: true };
 }
 
-export async function changePassword({ userId, currentPassword, newPassword }, requestMeta = {}) {
+export async function changePassword({ userId, currentPassword, newPassword }, requestMeta = {}, database = db) {
   if (typeof currentPassword !== "string" || currentPassword.length === 0) throw publicAuthError();
-  const credential = await db("user_credentials").where({ user_id: userId }).first();
+  const credential = await database("user_credentials").where({ user_id: userId }).first();
   if (!credential) throw publicAuthError();
   let currentVerified = false;
   try { currentVerified = await argon2.verify(credential.password_hash, currentPassword); }
   catch { currentVerified = false; }
   if (!currentVerified) throw publicAuthError();
 
-  const storedIdentifier = await db("user_identifiers")
+  const storedIdentifier = await database("user_identifiers")
     .where({ user_id: userId, identifier_type: "national_id", status: "active" }).first();
   const nationalId = storedIdentifier ? decryptIdentifier({
     userId, identifierType: "national_id",
@@ -356,7 +356,7 @@ export async function changePassword({ userId, currentPassword, newPassword }, r
   validatePassword(newPassword, nationalId);
   const nextHash = await argon2.hash(newPassword, PASSWORD_OPTIONS);
 
-  await db.transaction(async (trx) => {
+  await database.transaction(async (trx) => {
     const user = await trx("users").where({ id: userId }).forUpdate().first();
     const locked = await trx("user_credentials").where({ user_id: userId }).forUpdate().first();
     if (!user || user.status !== "active" || !locked ||
