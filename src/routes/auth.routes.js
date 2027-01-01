@@ -11,6 +11,7 @@ import {
   getPendingRegistrationRequest,
   approveRegistrationRequest,
   rejectRegistrationRequest,
+  cancelRegistrationRequest,
   getRegistrationRequestStatus
 } from "../services/registration.service.js";
 import { AppError } from "../errors/app-error.js";
@@ -239,6 +240,23 @@ export function createAuthRouter({ database = db } = {}) {
       const { requestId } = parseParams(requestIdSchema, req.params);
       const { reason } = parseBody(rejectSchema, req.body);
       const result = await rejectRegistrationRequest({
+        actorUserId: req.auth.userId,
+        requestId,
+        reason
+      }, requestMeta(req), database);
+      noStore(res);
+      res.status(200).json({ success: true, data: result });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+
+  router.post("/registration-requests/:requestId/cancel", authenticate, async (req, res, next) => {
+    try {
+      const { requestId } = parseParams(requestIdSchema, req.params);
+      const { reason } = parseBody(rejectSchema, req.body);
+      const result = await cancelRegistrationRequest({
         actorUserId: req.auth.userId,
         requestId,
         reason
