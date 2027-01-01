@@ -91,6 +91,14 @@ test("authentication HTTP API supports registration, login, refresh, logout and 
     const baseUrl = `http://127.0.0.1:${server.address().port}`;
 
     const nationalId = makeValidNationalId();
+    const nationalIdentifierKey = getIdentifierHmacKeyring()
+      .get("national_id")
+      .get(1);
+    const nationalIdentifierDigest = createIdentifierDigest(
+      "national_id",
+      nationalId,
+      nationalIdentifierKey
+    );
     const password = "Test-Password-2027!";
     const newPassword = "New-Test-Password-2027#";
 
@@ -693,7 +701,11 @@ test("authentication HTTP API supports registration, login, refresh, logout and 
     assert.equal(blockedByIdentifier.response.status, 429);
 
     const identifierRateRow = await trx("login_rate_limits")
-      .where({ subject_type: "identifier" })
+      .where({
+        subject_type: "identifier",
+        subject_digest: nationalIdentifierDigest,
+        key_version: 1
+      })
       .first();
     assert.ok(identifierRateRow);
     assert.ok(identifierRateRow.attempt_count >= 10);
