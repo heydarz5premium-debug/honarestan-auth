@@ -54,10 +54,11 @@ async function stopServer(server) {
   });
 }
 
-async function request(baseUrl, path, { method = "GET", body, token } = {}) {
+async function request(baseUrl, path, { method = "GET", body, token, forwardedFor } = {}) {
   const headers = {};
   if (body !== undefined) headers["content-type"] = "application/json";
   if (token) headers.authorization = `Bearer ${token}`;
+  if (forwardedFor) headers["x-forwarded-for"] = forwardedFor;
   const response = await fetch(`${baseUrl}${path}`, {
     method,
     headers,
@@ -106,20 +107,27 @@ test("PostgreSQL refresh rotation and login throttling are safe across independe
     process.env.DB_POOL_MAX = "5";
     process.env.ACCESS_TOKEN_SECRET = randomBytes(48).toString("base64url");
 
-    const identifierHmacKey = randomBytes(32);
+    const identifierHmacKeyV1 = randomBytes(32);
+    const identifierHmacKeyV2 = randomBytes(32);
     const identifierEncryptionKey = randomBytes(32);
-    const ipHmacKey = randomBytes(32);
+    const ipHmacKeyV1 = randomBytes(32);
+    const ipHmacKeyV2 = randomBytes(32);
     process.env.IDENTIFIER_HMAC_KEYS_JSON = JSON.stringify({
-      national_id: { "1": identifierHmacKey.toString("base64") }
+      national_id: {
+        "1": identifierHmacKeyV1.toString("base64"),
+        "2": identifierHmacKeyV2.toString("base64")
+      }
     });
     process.env.IDENTIFIER_ENCRYPTION_KEYS_JSON = JSON.stringify({
       national_id: { "1": identifierEncryptionKey.toString("base64") }
     });
     process.env.IDENTIFIER_ENCRYPTION_ACTIVE_KEY_VERSION = "1";
     process.env.LOGIN_RATE_LIMIT_IP_HMAC_KEYS_JSON = JSON.stringify({
-      "1": ipHmacKey.toString("base64")
+      "1": ipHmacKeyV1.toString("base64"),
+      "2": ipHmacKeyV2.toString("base64")
     });
-    process.env.LOGIN_RATE_LIMIT_IP_HMAC_ACTIVE_KEY_VERSION = "1";
+    process.env.LOGIN_RATE_LIMIT_IP_HMAC_ACTIVE_KEY_VERSION = "2";
+    process.env.TRUST_PROXY_CIDRS = "127.0.0.1/32";
 
     const isolatedKnexConfig = {
       ...knexConfig.test,
@@ -145,11 +153,10 @@ test("PostgreSQL refresh rotation and login throttling are safe across independe
     const registryRows = await databaseA("user_identifier_hmac_keys")
       .where({ identifier_type: "national_id" });
     assert.equal(registryRows.length, 0, "The cloned template must have a clean national-ID HMAC registry.");
-    await databaseA("user_identifier_hmac_keys").insert({
-      identifier_type: "national_id",
-      key_version: 1,
-      key_state: "write_active"
-    });
+    await databaseA("user_identifier_hmac_keys").insert([
+      { identifier_type: "national_id", key_version: 1, key_state: "read_only" },
+      { identifier_type: "national_id", key_version: 2, key_state: "write_active" }
+    ]);
 
     const [connectionA, connectionB] = await Promise.all([
       databaseA.raw("SELECT pg_backend_pid() AS pid"),
