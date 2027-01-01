@@ -135,11 +135,6 @@ ALTER TABLE public.registration_requests
     CHECK (
       status = 'pending'
       OR (mobile_encrypted IS NULL AND mobile_encryption_key_version IS NULL)
-    ),
-  ADD CONSTRAINT chk_registration_request_challenge_lifecycle
-    CHECK (
-      status = 'pending'
-      OR verification_challenge_hash IS NULL
     );
 
 ALTER TABLE public.registration_requests
