@@ -83,6 +83,43 @@ export async function startIdentityVerification(
   const provider = getIdentityVerificationProvider();
   const suppliedHash = createHash("sha256").update(verificationKey, "utf8").digest();
 
+  // Charge the rate-limit buckets outside the request-row transaction so a
+  // rejected attempt still persists its counter/block state.
+  const preflight = await database("registration_requests")
+    .where({ id: requestId })
+    .first();
+  if (!preflight || !preflight.verification_challenge_hash ||
+      preflight.verification_challenge_hash.length !== suppliedHash.length ||
+      !timingSafeEqual(preflight.verification_challenge_hash, suppliedHash)) {
+    throw invalidChallengeError();
+  }
+  if (preflight.status !== "pending" ||
+      new Date(preflight.expires_at) <= new Date() ||
+      !preflight.mobile_encrypted || !preflight.mobile_encryption_key_version) {
+    throw new AppError("Registration request is not eligible for identity verification.", {
+      code: "REGISTRATION_VERIFICATION_NOT_AVAILABLE",
+      statusCode: 409,
+      publicMessage: "این درخواست در وضعیت قابل تأیید هویت قرار ندارد."
+    });
+  }
+  const preflightNationalId = decryptIdentifier({
+    userId: requestId,
+    identifierType: NATIONAL_ID_TYPE,
+    encryptedValue: preflight.national_id_encrypted,
+    encryptionKeyVersion: Number(preflight.encryption_key_version)
+  });
+  const preflightMobile = decryptIdentifier({
+    userId: requestId,
+    identifierType: MOBILE_TYPE,
+    encryptedValue: preflight.mobile_encrypted,
+    encryptionKeyVersion: Number(preflight.mobile_encryption_key_version)
+  });
+  await consumeRegistrationRateLimit({
+    nationalId: preflightNationalId,
+    mobile: preflightMobile,
+    ipAddress: requestMeta.ipAddress
+  }, database);
+
   const prepared = await database.transaction(async (trx) => {
     const request = await trx("registration_requests")
       .where({ id: requestId })
@@ -142,12 +179,6 @@ export async function startIdentityVerification(
       encryptedValue: request.mobile_encrypted,
       encryptionKeyVersion: Number(request.mobile_encryption_key_version)
     });
-
-    await consumeRegistrationRateLimit({
-      nationalId,
-      mobile,
-      ipAddress: requestMeta.ipAddress
-    }, trx);
 
     const [{ max_attempt }] = await trx("identity_verification_attempts")
       .where({ registration_request_id: requestId })
