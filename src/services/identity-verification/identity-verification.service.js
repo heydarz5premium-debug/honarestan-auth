@@ -31,7 +31,8 @@ function eventFingerprint(rawBody) {
 
   const version = Number(activeRaw);
   const encoded = parsed?.[String(version)];
-  if (!Number.isInteger(version) || version < 1 || typeof encoded !== "string") {
+  if (!Number.isSafeInteger(version) || version < 1 || version > 32767 ||
+      typeof encoded !== "string") {
     throw new AppError("Identity event fingerprint key is unavailable.", {
       code: "IDENTITY_PROVIDER_CONFIGURATION_ERROR",
       statusCode: 500
