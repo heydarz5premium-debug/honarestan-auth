@@ -25,6 +25,8 @@ test("rejects broad, named, malformed and empty proxy trust entries", () => {
     ",10.0.0.1",
     "10.0.0.1,,10.0.0.2",
     "10.0.0.1/33",
+    "0.0.0.0/0",
+    "::/0",
     "2001:db8::1/129",
     "10.0.0.1/not-a-prefix",
     "not-an-ip"
