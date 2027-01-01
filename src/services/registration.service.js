@@ -163,6 +163,12 @@ async function validateSchoolAndRoles(trx, schoolId, roleIds) {
 }
 
 async function reviewerTypeForSchool(trx, actorUserId, schoolId) {
+  const activeActor = await trx("users")
+    .where({ id: actorUserId, status: "active" })
+    .forShare()
+    .first();
+  if (!activeActor) return null;
+
   const platformAdmin = await trx("platform_user_roles as pur")
     .join("roles as r", "r.id", "pur.role_id")
     .where({
