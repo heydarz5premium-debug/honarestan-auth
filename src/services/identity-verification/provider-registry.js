@@ -57,10 +57,9 @@ export function assertIdentityVerificationProviderConfiguration() {
         Buffer.byteLength(process.env.IDENTITY_VERIFICATION_MOCK_SECRET, "utf8") < 32) {
       throw new Error("IDENTITY_VERIFICATION_MOCK_SECRET must contain at least 32 bytes.");
     }
-    return;
   }
 
-  if (!registeredProviders.has(providerCode)) {
+  if (providerCode !== "mock" && !registeredProviders.has(providerCode)) {
     throw new Error(`Identity verification provider adapter is not registered: ${providerCode}`);
   }
 
