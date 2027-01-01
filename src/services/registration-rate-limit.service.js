@@ -144,7 +144,7 @@ export async function consumeRegistrationRateLimit(
           window_started_at: windowStartedAt,
           window_seconds: windowSeconds,
           request_count: 1,
-          blocked_until: subject.limit <= 1 ? blockedUntil : null,
+          blocked_until: null,
           expires_at: expiresAt,
           created_at: now,
           updated_at: now
@@ -158,7 +158,7 @@ export async function consumeRegistrationRateLimit(
         .merge({
           request_count: trx.raw("registration_rate_limit_buckets.request_count + 1"),
           blocked_until: trx.raw(
-            "CASE WHEN registration_rate_limit_buckets.request_count + 1 >= ? " +
+            "CASE WHEN registration_rate_limit_buckets.request_count + 1 > ? " +
             "THEN COALESCE(registration_rate_limit_buckets.blocked_until, ?) " +
             "ELSE registration_rate_limit_buckets.blocked_until END",
             [subject.limit, blockedUntil]
