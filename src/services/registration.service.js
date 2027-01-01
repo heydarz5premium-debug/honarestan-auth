@@ -385,6 +385,7 @@ export async function listPendingRegistrationRequests({ actorUserId }, database 
         "rr.created_at"
       )
       .where("rr.status", "pending")
+      .andWhere("rr.expires_at", ">", new Date())
       .orderBy("rr.created_at", "asc")
       .limit(100);
 
@@ -447,6 +448,22 @@ export async function getPendingRegistrationRequest(
     const actorType = await reviewerTypeForSchool(trx, actorUserId, request.school_id);
     if (!actorType) throw forbiddenError();
     if (request.status !== "pending") throw alreadyDecidedError();
+
+    const now = new Date();
+    if (new Date(request.expires_at) <= now) {
+      await expireRegistrationRequest(trx, request, now);
+      return {
+        id: request.id,
+        schoolId: request.school_id,
+        schoolName: request.school_name,
+        status: "expired",
+        adminReviewStatus: request.admin_review_status,
+        identityVerificationStatus: request.identity_verification_status,
+        expiresAt: request.expires_at,
+        createdAt: request.created_at,
+        roles: []
+      };
+    }
 
     const roles = await trx("registration_request_roles as rrr")
       .join("roles as r", "r.id", "rrr.role_id")
@@ -924,34 +941,44 @@ export async function getRegistrationRequestStatus(
     ipAddress: requestMeta.ipAddress
   }, database);
 
-  const request = await database("registration_requests")
-    .select(
-      "status",
-      "admin_review_status",
-      "identity_verification_status",
-      "expires_at",
-      "verification_challenge_hash"
-    )
-    .where({ id: requestId })
-    .first();
+  return database.transaction(async (trx) => {
+    const request = await trx("registration_requests")
+      .select(
+        "id",
+        "status",
+        "admin_review_status",
+        "identity_verification_status",
+        "expires_at",
+        "verification_challenge_hash"
+      )
+      .where({ id: requestId })
+      .forUpdate()
+      .first();
 
-  const suppliedHash = createHash("sha256").update(verificationKey, "utf8").digest();
-  if (!request || !request.verification_challenge_hash ||
-      request.verification_challenge_hash.length !== suppliedHash.length ||
-      !timingSafeEqual(request.verification_challenge_hash, suppliedHash)) {
-    throw new AppError("Registration verification capability is invalid.", {
-      code: "REGISTRATION_VERIFICATION_KEY_INVALID",
-      statusCode: 403,
-      publicMessage: "کلید پیگیری درخواست معتبر نیست."
-    });
-  }
+    const suppliedHash = createHash("sha256").update(verificationKey, "utf8").digest();
+    if (!request || !request.verification_challenge_hash ||
+        request.verification_challenge_hash.length !== suppliedHash.length ||
+        !timingSafeEqual(request.verification_challenge_hash, suppliedHash)) {
+      throw new AppError("Registration verification capability is invalid.", {
+        code: "REGISTRATION_VERIFICATION_KEY_INVALID",
+        statusCode: 403,
+        publicMessage: "کلید پیگیری درخواست معتبر نیست."
+      });
+    }
 
-  return {
-    status: request.status,
-    adminReviewStatus: request.admin_review_status,
-    identityVerificationStatus: request.identity_verification_status,
-    expiresAt: request.expires_at
-  };
+    let status = request.status;
+    if (status === "pending" && new Date(request.expires_at) <= new Date()) {
+      await expireRegistrationRequest(trx, request, new Date());
+      status = "expired";
+    }
+
+    return {
+      status,
+      adminReviewStatus: request.admin_review_status,
+      identityVerificationStatus: request.identity_verification_status,
+      expiresAt: request.expires_at
+    };
+  });
 }
 
 
