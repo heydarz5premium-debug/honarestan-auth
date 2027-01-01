@@ -298,13 +298,19 @@ export async function rotateRefreshToken(rawToken, requestMeta = {}) {
 
     const nextRawToken = createRefreshToken();
     const nextId = randomUUID();
+    // Mark the parent as used first so the partial unique index permits
+    // inserting its successor. Do not set replaced_by_token_id until the
+    // successor row exists: its composite foreign key is immediate.
     await trx("refresh_tokens").where({ id: token.id }).update({
-      used_at: now, replaced_by_token_id: nextId
+      used_at: now
     });
     await trx("refresh_tokens").insert({
       id: nextId, session_id: token.session_id, family_id: token.family_id,
       token_hash: tokenHash(nextRawToken), parent_token_id: token.id,
       expires_at: token.expires_at, issued_at: now, created_at: now
+    });
+    await trx("refresh_tokens").where({ id: token.id }).update({
+      replaced_by_token_id: nextId
     });
     const nextIdleExpiry = new Date(Math.min(now.getTime() + IDLE_TTL_MS, new Date(session.expires_at).getTime()));
     await trx("user_sessions").where({ id: session.id }).update({
