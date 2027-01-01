@@ -27,6 +27,10 @@ function assertAuthenticationEnvironment() {
 
 async function start() {
   assertDatabaseEnvironment();
+  const providerModule = process.env.IDENTITY_VERIFICATION_PROVIDER_MODULE;
+  if (providerModule) {
+    await import(providerModule);
+  }
   assertAuthenticationEnvironment();
   await db.raw("SELECT 1");
 
