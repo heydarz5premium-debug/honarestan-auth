@@ -131,6 +131,18 @@ ALTER TABLE public.registration_requests
   );
 
 ALTER TABLE public.registration_requests
+  ADD CONSTRAINT chk_registration_request_mobile_lifecycle
+    CHECK (
+      status = 'pending'
+      OR (mobile_encrypted IS NULL AND mobile_encryption_key_version IS NULL)
+    ),
+  ADD CONSTRAINT chk_registration_request_challenge_lifecycle
+    CHECK (
+      status = 'pending'
+      OR verification_challenge_hash IS NULL
+    );
+
+ALTER TABLE public.registration_requests
   ADD CONSTRAINT fk_registration_request_verified_attempt
   FOREIGN KEY (identity_verification_attempt_id, id)
   REFERENCES public.identity_verification_attempts (id, registration_request_id)
