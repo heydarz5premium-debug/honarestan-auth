@@ -8,9 +8,13 @@ All routes are prefixed with `/api/v1/auth`.
 
 | Method | Route | Authentication | Purpose |
 |---|---|---|---|
-| POST | `/register` | No | Create an account with a national ID and a user-chosen password |
-| POST | `/login` | No | Verify credentials and create a session |
+| POST | `/register` | No | Submit a pending registration request; no account or token is created |
+| POST | `/login` | No | Verify approved credentials and create a session |
 | POST | `/refresh` | No | Rotate a refresh token |
+| GET | `/registration-requests` | Bearer access token | List pending requests visible to the reviewer |
+| GET | `/registration-requests/:requestId` | Bearer access token | Read a pending request, including its national ID |
+| POST | `/registration-requests/:requestId/approve` | Bearer access token | Approve the request and atomically create the account and school membership |
+| POST | `/registration-requests/:requestId/reject` | Bearer access token | Reject a request with a reason |
 | POST | `/logout` | Bearer access token | Revoke the current session |
 | POST | `/change-password` | Bearer access token | Change password and revoke every active session |
 | GET | `/me` | Bearer access token | Read the current user's basic profile |
@@ -45,9 +49,25 @@ The application startup now fails closed if the access-token secret, identifier 
 - Login failures are recorded in `login_attempts` and counted in `login_rate_limits` using atomic PostgreSQL upserts: 10 failures per identifier or 30 failures per IP in a 15-minute window trigger a 15-minute block. Identifier and IP digests use HMAC; raw identifiers are not used as rate-limit keys. A successful login clears that identifier's failure buckets across all non-retired identifier HMAC versions but does not clear the shared IP buckets.
 - During HMAC rotation, failed-login increments are written to every configured non-retired identifier-key version and every configured IP-key version. This keeps older buckets' accumulated counts effective while the new version is introduced. Keep old identifier keys registered as `read_only` and their key material configured; keep old IP keys configured until the corresponding 15-minute buckets have expired. Do not retire/remove an old key early, or its bucket can no longer be checked.
 
-## Registration state
+## Registration and administrative approval
 
-The registration endpoint creates a platform user and a profile, stores the national ID encrypted and HMAC-indexed, and creates the first session. The identifier is stored as not verified. This endpoint does not perform OTP or external identity verification and does not create a school membership or assign roles. Those workflows must be implemented separately before production onboarding is enabled.
+The public `POST /register` endpoint requires a national ID, user-chosen password, active school ID and one or more assignable school role IDs. It creates only a `pending` row in `registration_requests` and stores requested roles separately. It does not create a platform user, permanent `user_identifiers` record, school membership, session, access token or refresh token.
+
+While pending, the national ID is encrypted using the existing AES-256-GCM service with the registration-request UUID as its encryption context. HMAC digests for every non-retired national-ID key version are held in `registration_request_digests`. The same advisory lock used by permanent identifier claims serializes pending-request creation and approval. A pending request therefore cannot race an account claim, but it does not reserve the identifier in `user_identifiers`. Only one pending request for a given national ID is allowed at a time; after rejection the request-only digests are removed so the applicant can submit a new request.
+
+Review access is restricted to:
+- A user with the active platform role code `platform_super_admin`, who can review requests for any school.
+- A user with an active `school_admin` role in an active membership at the same school as the request.
+
+Applicants cannot request the `school_admin` role through self-registration. It must be assigned through the administrator-controlled role-management process.
+
+Approval and rejection lock the request row. The first committed decision wins; a later competing decision receives a conflict response. Approval runs in one database transaction: it checks the school and requested roles again, checks permanent identifier uniqueness, creates the user and credentials, claims the national ID, creates the school membership and approved membership-request history, assigns the requested roles, and marks the registration request approved. The pending copy of the encrypted national ID and password hash, and its request-only HMAC digests, are then removed. No session or token is issued by the approval endpoint; the applicant logs in after approval.
+
+Rejection records the reviewer and reason, then removes the pending encrypted national ID, password hash and request-only HMAC digests. A rejected request cannot log in because no user account was created.
+
+The identifier's `is_verified` flag is set during administrator approval to represent administrative review of the submitted information. This is not OTP, biometric, government-registry or external-provider proof of identity. Login, refresh and authenticated requests require an active primary national-ID identifier marked as verified, preventing older unverified registrations from continuing to authenticate.
+
+After the first school membership is approved, additional school memberships follow the existing `membership_requests` workflow. Approval of one school's registration request does not approve any other school's membership.
 
 ## Local validation
 
@@ -58,7 +78,7 @@ The registration endpoint creates a platform user and a profile, stores the nati
 
 The HTTP/API test uses a rollback-only transaction. The dedicated multi-connection race test creates a disposable clone of the migration test database using PostgreSQL `CREATE DATABASE ... TEMPLATE`, connects to that clone through two independent Knex pools, and drops the clone in its cleanup path. It tests refresh-token contention/replay, atomic identifier/IP counter increments across HMAC key rotation, successful-login clearing across retained identifier-key versions, and forwarded client-IP handling through an explicitly trusted proxy without leaving fixtures in the template database. The PostgreSQL role therefore needs permission to create and drop databases, and the template test database must have no active connections when the suite starts. If either precondition is not met, the race test fails before modifying the template database.
 
-Never point integration tests at the primary database. The suite explicitly refuses to run unless `NODE_ENV=test` and `DB_NAME=honarestan_auth_migration_test`. No migration is needed for this branch; it relies on the already-approved schema through migration 013.
+Never point integration tests at the primary database. The suite explicitly refuses to run unless `NODE_ENV=test` and `DB_NAME=honarestan_auth_migration_test`. Migration 014 adds the pending registration-request tables. Apply it only to the dedicated migration test database before running the updated integration suite. Do not apply it to the primary database until separately approved.
 
 ## Current limitations before production
 
