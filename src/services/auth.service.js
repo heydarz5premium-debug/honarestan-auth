@@ -165,45 +165,6 @@ async function createSession(userId, credentialVersion, requestMeta = {}, trx = 
   };
 }
 
-export async function registerAccount({ nationalId, password, firstName = null, lastName = null }, requestMeta = {}, database = db) {
-  const normalizedId = normalizeIdentifier("national_id", nationalId);
-  validatePassword(password, normalizedId);
-  const passwordHash = await argon2.hash(password, PASSWORD_OPTIONS);
-  const userId = randomUUID();
-  const encrypted = encryptIdentifier({ userId, value: normalizedId });
-
-  try {
-    return await database.transaction(async (trx) => {
-      await trx("users").insert({ id: userId, status: "active" });
-      await trx("user_credentials").insert({
-        user_id: userId, password_hash: passwordHash,
-        must_change_password: false, password_changed_at: new Date(), password_version: 1
-      });
-      if (firstName || lastName) {
-        await trx("user_profiles").insert({
-          user_id: userId, first_name: firstName || null, last_name: lastName || null
-        });
-      }
-      await claimIdentifier({
-        userId, identifierType: "national_id", value: normalizedId,
-        encryptedValue: encrypted.encryptedValue,
-        encryptionKeyVersion: encrypted.encryptionKeyVersion,
-        isPrimary: true, isVerified: false
-      }, trx);
-      const tokens = await createSession(userId, 1, requestMeta, trx);
-      await writeSecurityEvent({
-        eventType: "account_registered", userId, sessionId: tokens.sessionId,
-        ipAddress: requestMeta.ipAddress, userAgent: requestMeta.userAgent
-      }, trx);
-      return { user: { id: userId, status: "active", firstName, lastName }, ...tokens };
-    });
-  } catch (error) {
-    if (error instanceof IdentifierAlreadyExistsError) throw error;
-    if (error.code === "23505") throw new IdentifierAlreadyExistsError();
-    throw error;
-  }
-}
-
 export async function login({ nationalId, password }, requestMeta = {}, database = db) {
   const normalizedId = normalizeIdentifier("national_id", nationalId);
   if (typeof password !== "string" || password.length === 0 || password.length > 1024) throw publicAuthError();
