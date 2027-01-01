@@ -171,6 +171,10 @@ export async function recordFailedLogin({ identifierDigest, ipAddress }, databas
   });
 }
 
+export function assertLoginRateLimitConfiguration() {
+  getIpKeyring();
+}
+
 export function resetLoginRateLimitKeyCacheForTests() {
   cachedRaw = undefined;
   cachedKeyring = undefined;
