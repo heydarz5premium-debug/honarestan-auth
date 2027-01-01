@@ -1,3 +1,5 @@
+import { parseTrustedProxyCidrs } from "./trusted-proxies.js";
+
 const NODE_ENV_VALUES = new Set(["development", "test", "production"]);
 
 function readInteger(name, fallback, { min, max }) {
@@ -50,6 +52,7 @@ export const env = Object.freeze({
   appHost: process.env.APP_HOST || "127.0.0.1",
   appPort: readInteger("APP_PORT", 3000, { min: 1, max: 65535 }),
   clientOrigins: readOrigins(),
+  trustedProxyCidrs: Object.freeze(parseTrustedProxyCidrs(process.env.TRUST_PROXY_CIDRS)),
   database: Object.freeze({
     host: process.env.DB_HOST || "127.0.0.1",
     port: readInteger("DB_PORT", 5432, { min: 1, max: 65535 }),
