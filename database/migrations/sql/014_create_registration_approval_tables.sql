@@ -140,3 +140,33 @@ CREATE TABLE public.registration_request_roles (
 
 CREATE INDEX idx_registration_request_roles_role
     ON public.registration_request_roles (role_id);
+
+-- Canonical reviewer roles used by the approval API. Assignment of the
+-- platform role to the initial trusted administrator remains a bootstrap task.
+INSERT INTO public.roles (
+    code, name, scope_type, is_system, is_assignable, status
+)
+VALUES
+    ('platform_super_admin', 'مدیر ارشد', 'platform', TRUE, FALSE, 'active'),
+    ('school_admin', 'مدیر هنرستان', 'school', TRUE, FALSE, 'active')
+ON CONFLICT ((LOWER(code))) DO NOTHING;
+
+DO $$
+BEGIN
+    IF EXISTS (
+        SELECT 1 FROM public.roles
+        WHERE LOWER(code) = 'platform_super_admin'
+          AND scope_type <> 'platform'
+    ) THEN
+        RAISE EXCEPTION 'platform_super_admin must have platform scope.';
+    END IF;
+
+    IF EXISTS (
+        SELECT 1 FROM public.roles
+        WHERE LOWER(code) = 'school_admin'
+          AND scope_type <> 'school'
+    ) THEN
+        RAISE EXCEPTION 'school_admin must have school scope.';
+    END IF;
+END;
+$$;
