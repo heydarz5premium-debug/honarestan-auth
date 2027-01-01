@@ -40,7 +40,7 @@ test("HMAC and AES-GCM identifier flow works against the isolated PostgreSQL tes
     assert.equal(databaseName, "honarestan_auth_migration_test", "Connected database is not the approved test database");
 
     const migrationResult = await db.raw("SELECT COUNT(*)::integer AS migration_count FROM public.knex_migrations");
-    assert.equal(migrationResult.rows[0].migration_count, 13, "Expected exactly 13 completed migrations");
+    assert.equal(migrationResult.rows[0].migration_count, 14, "Expected exactly 14 completed migrations");
 
     const existingRegistry = await db("user_identifier_hmac_keys")
       .where({ identifier_type: "national_id" })
