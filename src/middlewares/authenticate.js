@@ -2,8 +2,9 @@ import db from "../config/database.js";
 import { AppError } from "../errors/app-error.js";
 import { verifyAccessToken } from "../services/access-token.service.js";
 
-export async function authenticate(req, res, next) {
-  try {
+export function createAuthenticate(database = db) {
+  return async function authenticate(req, res, next) {
+    try {
     const header = req.get("authorization") || "";
     const match = /^Bearer\s+(.+)$/i.exec(header);
     if (!match) {
@@ -13,7 +14,7 @@ export async function authenticate(req, res, next) {
       });
     }
     const claims = verifyAccessToken(match[1]);
-    const row = await db("user_sessions as s")
+    const row = await database("user_sessions as s")
       .join("users as u", "u.id", "s.user_id")
       .join("user_credentials as c", "c.user_id", "u.id")
       .select(
@@ -33,13 +34,16 @@ export async function authenticate(req, res, next) {
       });
     }
     const idleExpiry = new Date(Math.min(now.getTime() + 7 * 24 * 60 * 60 * 1000, new Date(row.expires_at).getTime()));
-    await db("user_sessions").where({ id: row.session_id }).update({
+    await database("user_sessions").where({ id: row.session_id }).update({
       last_activity_at: now,
       idle_expires_at: idleExpiry
     });
     req.auth = { userId: row.user_id, sessionId: row.session_id, credentialVersion: row.credential_version };
     next();
-  } catch (error) {
-    next(error);
-  }
+    } catch (error) {
+      next(error);
+    }
+  };
 }
+
+export const authenticate = createAuthenticate();
