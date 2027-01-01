@@ -1,0 +1,658 @@
+import { randomUUID } from "node:crypto";
+import argon2 from "argon2";
+import db from "../config/database.js";
+import { AppError, IdentifierAlreadyExistsError } from "../errors/app-error.js";
+import { getIdentifierHmacKeyring } from "../config/identifier-hmac-keys.js";
+import { createIdentifierDigest } from "./identifier-digest.js";
+import { normalizeIdentifier } from "./identifier-normalization.js";
+import { decryptIdentifier, encryptIdentifier } from "./identifier-encryption.service.js";
+import { claimIdentifier } from "./identifier-hmac.service.js";
+import { hashPassword, validatePassword } from "./auth.service.js";
+
+const NATIONAL_ID_TYPE = "national_id";
+const PLATFORM_ADMIN_ROLE = "platform_super_admin";
+const SCHOOL_ADMIN_ROLE = "school_admin";
+
+function notFoundError() {
+  return new AppError("Registration request was not found.", {
+    code: "REGISTRATION_REQUEST_NOT_FOUND",
+    statusCode: 404,
+    publicMessage: "درخواست ثبت‌نام پیدا نشد."
+  });
+}
+
+function alreadyDecidedError() {
+  return new AppError("Registration request has already been decided.", {
+    code: "REGISTRATION_REQUEST_ALREADY_DECIDED",
+    statusCode: 409,
+    publicMessage: "این درخواست قبلاً تعیین تکلیف شده است."
+  });
+}
+
+function forbiddenError() {
+  return new AppError("The user is not allowed to review this registration request.", {
+    code: "REGISTRATION_REVIEW_FORBIDDEN",
+    statusCode: 403,
+    publicMessage: "شما مجاز به بررسی این درخواست نیستید."
+  });
+}
+
+async function lockNationalIdType(trx) {
+  await trx.raw("SELECT public.lock_user_identifier_type(?)", [NATIONAL_ID_TYPE]);
+}
+
+async function loadNationalIdDigestCandidates(trx, normalizedId) {
+  const rows = await trx("user_identifier_hmac_keys")
+    .select("key_version", "key_state")
+    .where({ identifier_type: NATIONAL_ID_TYPE })
+    .whereNot({ key_state: "retired" })
+    .orderBy("key_version", "asc");
+
+  const active = rows.filter((row) => row.key_state === "write_active");
+  if (active.length !== 1) {
+    throw new AppError("Exactly one write-active national ID HMAC key is required.", {
+      code: "IDENTIFIER_KEY_CONFIGURATION_ERROR",
+      statusCode: 500,
+      publicMessage: "پیکربندی امن کلیدهای شناسه کامل نیست."
+    });
+  }
+
+  const keyring = getIdentifierHmacKeyring().get(NATIONAL_ID_TYPE);
+  return rows.map((row) => {
+    const version = Number(row.key_version);
+    const key = keyring?.get(version);
+    if (!key) {
+      throw new AppError("A registered national ID HMAC key is unavailable.", {
+        code: "IDENTIFIER_KEY_CONFIGURATION_ERROR",
+        statusCode: 500,
+        publicMessage: "پیکربندی امن کلیدهای شناسه کامل نیست."
+      });
+    }
+    return {
+      version,
+      digest: createIdentifierDigest(NATIONAL_ID_TYPE, normalizedId, key)
+    };
+  });
+}
+
+function matchAnyDigest(query, candidates) {
+  return query.where(function matchAnyVersion() {
+    for (const candidate of candidates) {
+      this.orWhere(function matchVersion() {
+        this.where("hmac_key_version", candidate.version)
+          .andWhere("digest", candidate.digest);
+      });
+    }
+  });
+}
+
+async function assertIdentifierAvailable(trx, candidates) {
+  const existingIdentifier = await matchAnyDigest(
+    trx("user_identifier_digests").select("identifier_id"),
+    candidates
+  ).first();
+
+  if (existingIdentifier) throw new IdentifierAlreadyExistsError();
+
+  const existingPending = await matchAnyDigest(
+    trx("registration_request_digests").select("request_id"),
+    candidates
+  ).first();
+
+  if (existingPending) throw new IdentifierAlreadyExistsError();
+}
+
+async function validateSchoolAndRoles(trx, schoolId, roleIds) {
+  const school = await trx("schools")
+    .select("id", "status")
+    .where({ id: schoolId })
+    .first();
+
+  if (!school || school.status !== "active") {
+    throw new AppError("The selected school is not available for registration.", {
+      code: "SCHOOL_NOT_AVAILABLE",
+      statusCode: 422,
+      publicMessage: "هنرستان انتخاب‌شده برای ثبت‌نام در دسترس نیست."
+    });
+  }
+
+  const uniqueRoleIds = [...new Set(roleIds)];
+  if (uniqueRoleIds.length !== roleIds.length || uniqueRoleIds.length === 0) {
+    throw new AppError("At least one distinct school role is required.", {
+      code: "INVALID_REGISTRATION_ROLES",
+      statusCode: 422,
+      publicMessage: "حداقل یک نقش معتبر و غیرتکراری باید انتخاب شود."
+    });
+  }
+
+  const roles = await trx("roles")
+    .select("id")
+    .whereIn("id", uniqueRoleIds)
+    .andWhere({
+      scope_type: "school",
+      status: "active",
+      is_assignable: true
+    });
+
+  if (roles.length !== uniqueRoleIds.length) {
+    throw new AppError("One or more requested roles are unavailable.", {
+      code: "INVALID_REGISTRATION_ROLES",
+      statusCode: 422,
+      publicMessage: "یکی از نقش‌های انتخاب‌شده معتبر یا قابل درخواست نیست."
+    });
+  }
+
+  return uniqueRoleIds;
+}
+
+async function reviewerTypeForSchool(trx, actorUserId, schoolId) {
+  const platformAdmin = await trx("platform_user_roles as pur")
+    .join("roles as r", "r.id", "pur.role_id")
+    .where({
+      "pur.user_id": actorUserId,
+      "pur.status": "active",
+      "pur.scope_type": "platform",
+      "r.scope_type": "platform",
+      "r.status": "active"
+    })
+    .whereRaw("LOWER(r.code) = ?", [PLATFORM_ADMIN_ROLE])
+    .first();
+
+  if (platformAdmin) return "platform_admin";
+
+  const schoolAdmin = await trx("membership_roles as mr")
+    .join("roles as r", "r.id", "mr.role_id")
+    .join("school_memberships as sm", function joinMembership() {
+      this.on("sm.id", "=", "mr.membership_id")
+        .andOn("sm.school_id", "=", "mr.school_id");
+    })
+    .where({
+      "mr.status": "active",
+      "mr.school_id": schoolId,
+      "r.scope_type": "school",
+      "r.status": "active",
+      "sm.user_id": actorUserId,
+      "sm.status": "active"
+    })
+    .whereRaw("LOWER(r.code) = ?", [SCHOOL_ADMIN_ROLE])
+    .first();
+
+  return schoolAdmin ? "school_admin" : null;
+}
+
+async function reviewerSchoolIds(trx, actorUserId) {
+  const rows = await trx("membership_roles as mr")
+    .join("roles as r", "r.id", "mr.role_id")
+    .join("school_memberships as sm", function joinMembership() {
+      this.on("sm.id", "=", "mr.membership_id")
+        .andOn("sm.school_id", "=", "mr.school_id");
+    })
+    .distinct("mr.school_id")
+    .where({
+      "mr.status": "active",
+      "r.scope_type": "school",
+      "r.status": "active",
+      "sm.user_id": actorUserId,
+      "sm.status": "active"
+    })
+    .whereRaw("LOWER(r.code) = ?", [SCHOOL_ADMIN_ROLE]);
+
+  return rows.map((row) => row.school_id);
+}
+
+async function writeSecurityEvent(trx, {
+  eventType,
+  actorUserId = null,
+  subjectUserId = null,
+  schoolId,
+  metadata = {},
+  ipAddress = null,
+  userAgent = null
+}) {
+  await trx("security_events").insert({
+    event_type: eventType,
+    severity: "info",
+    actor_user_id: actorUserId,
+    subject_user_id: subjectUserId,
+    school_id: schoolId,
+    ip_address: ipAddress,
+    user_agent: userAgent,
+    metadata
+  });
+}
+
+export async function submitRegistrationRequest({
+  nationalId,
+  password,
+  firstName = null,
+  lastName = null,
+  schoolId,
+  roleIds
+}, requestMeta = {}, database = db) {
+  const normalizedId = normalizeIdentifier(NATIONAL_ID_TYPE, nationalId);
+  validatePassword(password, normalizedId);
+  const passwordHash = await hashPassword(password);
+  const requestId = randomUUID();
+  const encrypted = encryptIdentifier({
+    userId: requestId,
+    identifierType: NATIONAL_ID_TYPE,
+    value: normalizedId
+  });
+
+  try {
+    return await database.transaction(async (trx) => {
+      await lockNationalIdType(trx);
+      const candidates = await loadNationalIdDigestCandidates(trx, normalizedId);
+      await assertIdentifierAvailable(trx, candidates);
+      const selectedRoleIds = await validateSchoolAndRoles(trx, schoolId, roleIds);
+
+      const now = new Date();
+      await trx("registration_requests").insert({
+        id: requestId,
+        school_id: schoolId,
+        national_id_encrypted: encrypted.encryptedValue,
+        encryption_key_version: encrypted.encryptionKeyVersion,
+        password_hash: passwordHash,
+        first_name: firstName || null,
+        last_name: lastName || null,
+        status: "pending",
+        created_at: now,
+        updated_at: now
+      });
+
+      await trx("registration_request_digests").insert(candidates.map((candidate) => ({
+        request_id: requestId,
+        identifier_type: NATIONAL_ID_TYPE,
+        hmac_key_version: candidate.version,
+        digest: candidate.digest
+      })));
+
+      await trx("registration_request_roles").insert(selectedRoleIds.map((roleId) => ({
+        request_id: requestId,
+        role_id: roleId,
+        scope_type: "school"
+      })));
+
+      await writeSecurityEvent(trx, {
+        eventType: "registration_request_submitted",
+        schoolId,
+        ipAddress: requestMeta.ipAddress,
+        userAgent: requestMeta.userAgent,
+        metadata: { registration_request_id: requestId }
+      });
+
+      return {
+        request: {
+          id: requestId,
+          status: "pending",
+          schoolId,
+          createdAt: now
+        },
+        message: "درخواست ثبت‌نام شما برای بررسی مدیر ارسال شد."
+      };
+    });
+  } catch (error) {
+    if (error instanceof IdentifierAlreadyExistsError) throw error;
+    if (error.code === "23505") throw new IdentifierAlreadyExistsError();
+    throw error;
+  }
+}
+
+export async function listPendingRegistrationRequests({ actorUserId }, database = db) {
+  return database.transaction(async (trx) => {
+    const platformAdmin = await trx("platform_user_roles as pur")
+      .join("roles as r", "r.id", "pur.role_id")
+      .where({
+        "pur.user_id": actorUserId,
+        "pur.status": "active",
+        "pur.scope_type": "platform",
+        "r.scope_type": "platform",
+        "r.status": "active"
+      })
+      .whereRaw("LOWER(r.code) = ?", [PLATFORM_ADMIN_ROLE])
+      .first();
+
+    const schoolIds = platformAdmin ? null : await reviewerSchoolIds(trx, actorUserId);
+    if (!platformAdmin && schoolIds.length === 0) throw forbiddenError();
+
+    const query = trx("registration_requests as rr")
+      .join("schools as s", "s.id", "rr.school_id")
+      .leftJoin("registration_request_roles as rrr", "rrr.request_id", "rr.id")
+      .leftJoin("roles as r", "r.id", "rrr.role_id")
+      .select(
+        "rr.id",
+        "rr.school_id",
+        "s.name as school_name",
+        "rr.first_name",
+        "rr.last_name",
+        "rr.created_at",
+        "r.id as role_id",
+        "r.code as role_code",
+        "r.name as role_name"
+      )
+      .where("rr.status", "pending")
+      .orderBy("rr.created_at", "asc");
+
+    if (schoolIds) query.whereIn("rr.school_id", schoolIds);
+
+    const rows = await query;
+    const grouped = new Map();
+    for (const row of rows) {
+      let item = grouped.get(row.id);
+      if (!item) {
+        item = {
+          id: row.id,
+          schoolId: row.school_id,
+          schoolName: row.school_name,
+          firstName: row.first_name,
+          lastName: row.last_name,
+          createdAt: row.created_at,
+          roles: []
+        };
+        grouped.set(row.id, item);
+      }
+      if (row.role_id) item.roles.push({
+        id: row.role_id,
+        code: row.role_code,
+        name: row.role_name
+      });
+    }
+    return [...grouped.values()];
+  });
+}
+
+export async function getPendingRegistrationRequest({ actorUserId, requestId }, database = db) {
+  return database.transaction(async (trx) => {
+    const request = await trx("registration_requests as rr")
+      .join("schools as s", "s.id", "rr.school_id")
+      .select(
+        "rr.id",
+        "rr.school_id",
+        "rr.national_id_encrypted",
+        "rr.encryption_key_version",
+        "rr.first_name",
+        "rr.last_name",
+        "rr.status",
+        "rr.created_at",
+        "s.name as school_name"
+      )
+      .where("rr.id", requestId)
+      .first();
+
+    if (!request) throw notFoundError();
+    const actorType = await reviewerTypeForSchool(trx, actorUserId, request.school_id);
+    if (!actorType) throw forbiddenError();
+    if (request.status !== "pending") throw alreadyDecidedError();
+
+    const roles = await trx("registration_request_roles as rrr")
+      .join("roles as r", "r.id", "rrr.role_id")
+      .select("r.id", "r.code", "r.name")
+      .where("rrr.request_id", requestId);
+
+    const nationalId = decryptIdentifier({
+      userId: requestId,
+      identifierType: NATIONAL_ID_TYPE,
+      encryptedValue: request.national_id_encrypted,
+      encryptionKeyVersion: Number(request.encryption_key_version)
+    });
+
+    await writeSecurityEvent(trx, {
+      eventType: "registration_request_viewed",
+      actorUserId,
+      schoolId: request.school_id,
+      metadata: { registration_request_id: requestId }
+    });
+
+    return {
+      id: request.id,
+      schoolId: request.school_id,
+      schoolName: request.school_name,
+      nationalId,
+      firstName: request.first_name,
+      lastName: request.last_name,
+      status: request.status,
+      createdAt: request.created_at,
+      roles
+    };
+  });
+}
+
+export async function approveRegistrationRequest({ actorUserId, requestId }, requestMeta = {}, database = db) {
+  return database.transaction(async (trx) => {
+    const request = await trx("registration_requests")
+      .where({ id: requestId })
+      .forUpdate()
+      .first();
+
+    if (!request) throw notFoundError();
+    const actorType = await reviewerTypeForSchool(trx, actorUserId, request.school_id);
+    if (!actorType) throw forbiddenError();
+    if (request.status !== "pending") throw alreadyDecidedError();
+
+    const school = await trx("schools")
+      .where({ id: request.school_id })
+      .forUpdate()
+      .first();
+    if (!school || school.status !== "active") {
+      throw new AppError("The school is not active.", {
+        code: "SCHOOL_NOT_AVAILABLE",
+        statusCode: 409,
+        publicMessage: "وضعیت هنرستان اجازه تأیید این درخواست را نمی‌دهد."
+      });
+    }
+
+    const requestedRoles = await trx("registration_request_roles as rrr")
+      .join("roles as r", "r.id", "rrr.role_id")
+      .select("rrr.role_id", "r.status", "r.scope_type", "r.is_assignable")
+      .where("rrr.request_id", requestId);
+
+    if (requestedRoles.length === 0 || requestedRoles.some((role) =>
+      role.status !== "active" || role.scope_type !== "school" || !role.is_assignable
+    )) {
+      throw new AppError("One or more requested roles are no longer assignable.", {
+        code: "REGISTRATION_ROLES_UNAVAILABLE",
+        statusCode: 409,
+        publicMessage: "یکی از نقش‌های درخواستی دیگر قابل تخصیص نیست."
+      });
+    }
+
+    await lockNationalIdType(trx);
+    const normalizedId = decryptIdentifier({
+      userId: requestId,
+      identifierType: NATIONAL_ID_TYPE,
+      encryptedValue: request.national_id_encrypted,
+      encryptionKeyVersion: Number(request.encryption_key_version)
+    });
+    const candidates = await loadNationalIdDigestCandidates(trx, normalizedId);
+    const existing = await matchAnyDigest(
+      trx("user_identifier_digests").select("identifier_id"),
+      candidates
+    ).first();
+    if (existing) throw new IdentifierAlreadyExistsError();
+
+    const userId = randomUUID();
+    const now = new Date();
+    const userEncrypted = encryptIdentifier({
+      userId,
+      identifierType: NATIONAL_ID_TYPE,
+      value: normalizedId
+    });
+
+    await trx("users").insert({ id: userId, status: "active", created_at: now, updated_at: now });
+    await trx("user_credentials").insert({
+      user_id: userId,
+      password_hash: request.password_hash,
+      must_change_password: false,
+      password_changed_at: now,
+      password_version: 1,
+      created_at: now,
+      updated_at: now
+    });
+
+    if (request.first_name || request.last_name) {
+      await trx("user_profiles").insert({
+        user_id: userId,
+        first_name: request.first_name,
+        last_name: request.last_name,
+        created_at: now,
+        updated_at: now
+      });
+    }
+
+    await claimIdentifier({
+      userId,
+      identifierType: NATIONAL_ID_TYPE,
+      value: normalizedId,
+      encryptedValue: userEncrypted.encryptedValue,
+      encryptionKeyVersion: userEncrypted.encryptionKeyVersion,
+      isPrimary: true,
+      isVerified: true,
+      verifiedAt: now
+    }, trx);
+
+    const [membership] = await trx("school_memberships").insert({
+      user_id: userId,
+      school_id: request.school_id,
+      status: "active",
+      joined_at: now,
+      approved_by: actorUserId,
+      approved_at: now,
+      created_at: now,
+      updated_at: now
+    }).returning(["id"]);
+
+    const [membershipRequest] = await trx("membership_requests").insert({
+      user_id: userId,
+      school_id: request.school_id,
+      membership_id: membership.id,
+      status: "approved",
+      request_message: "Initial registration request approved.",
+      decided_by: actorUserId,
+      decision_actor_type: actorType,
+      decided_at: now,
+      created_at: now,
+      updated_at: now
+    }).returning(["id"]);
+
+    const roleIds = requestedRoles.map((role) => role.role_id);
+    await trx("membership_request_roles").insert(roleIds.map((roleId) => ({
+      request_id: membershipRequest.id,
+      role_id: roleId,
+      requested_at: now
+    })));
+
+    await trx("membership_roles").insert(roleIds.map((roleId) => ({
+      membership_id: membership.id,
+      school_id: request.school_id,
+      role_id: roleId,
+      scope_type: "school",
+      scope_mode: "all_school",
+      assigned_by: actorUserId,
+      assigned_at: now,
+      status: "active"
+    })));
+
+    await trx("membership_history").insert({
+      membership_id: membership.id,
+      event_type: "membership_created",
+      new_status: "active",
+      actor_user_id: actorUserId,
+      actor_type: actorType,
+      reason: "Initial registration request approved.",
+      metadata: { registration_request_id: requestId },
+      created_at: now
+    });
+
+    await trx("membership_request_decision_events").insert({
+      request_id: membershipRequest.id,
+      actor_user_id: actorUserId,
+      actor_type: actorType,
+      attempted_decision: "approve",
+      result: "accepted",
+      reason: "Initial registration request approved.",
+      created_at: now
+    });
+
+    await trx("registration_requests").where({ id: requestId }).update({
+      status: "approved",
+      created_user_id: userId,
+      decided_by: actorUserId,
+      decision_actor_type: actorType,
+      decided_at: now,
+      national_id_encrypted: null,
+      encryption_key_version: null,
+      password_hash: null,
+      updated_at: now
+    });
+    await trx("registration_request_digests").where({ request_id: requestId }).del();
+
+    await writeSecurityEvent(trx, {
+      eventType: "registration_request_approved",
+      actorUserId,
+      subjectUserId: userId,
+      schoolId: request.school_id,
+      ipAddress: requestMeta.ipAddress,
+      userAgent: requestMeta.userAgent,
+      metadata: {
+        registration_request_id: requestId,
+        membership_id: membership.id
+      }
+    });
+
+    return {
+      requestId,
+      status: "approved",
+      userId,
+      membershipId: membership.id,
+      schoolId: request.school_id
+    };
+  });
+}
+
+export async function rejectRegistrationRequest({ actorUserId, requestId, reason }, requestMeta = {}, database = db) {
+  const rejectionReason = typeof reason === "string" ? reason.trim() : "";
+  if (!rejectionReason || rejectionReason.length > 1000) {
+    throw new AppError("A rejection reason between 1 and 1000 characters is required.", {
+      code: "INVALID_REJECTION_REASON",
+      statusCode: 422,
+      publicMessage: "برای رد درخواست، دلیل معتبر الزامی است."
+    });
+  }
+
+  return database.transaction(async (trx) => {
+    const request = await trx("registration_requests")
+      .where({ id: requestId })
+      .forUpdate()
+      .first();
+
+    if (!request) throw notFoundError();
+    const actorType = await reviewerTypeForSchool(trx, actorUserId, request.school_id);
+    if (!actorType) throw forbiddenError();
+    if (request.status !== "pending") throw alreadyDecidedError();
+
+    const now = new Date();
+    await trx("registration_requests").where({ id: requestId }).update({
+      status: "rejected",
+      decided_by: actorUserId,
+      decision_actor_type: actorType,
+      decided_at: now,
+      rejection_reason: rejectionReason,
+      national_id_encrypted: null,
+      encryption_key_version: null,
+      password_hash: null,
+      updated_at: now
+    });
+    await trx("registration_request_digests").where({ request_id: requestId }).del();
+
+    await writeSecurityEvent(trx, {
+      eventType: "registration_request_rejected",
+      actorUserId,
+      schoolId: request.school_id,
+      ipAddress: requestMeta.ipAddress,
+      userAgent: requestMeta.userAgent,
+      metadata: { registration_request_id: requestId }
+    });
+
+    return { requestId, status: "rejected" };
+  });
+}
