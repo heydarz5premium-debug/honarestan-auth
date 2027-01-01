@@ -99,13 +99,14 @@ function subjectsFor({ identifierDigest, ipAddress }) {
   return subjects;
 }
 
-export async function isLoginRateLimited({ identifierDigest, ipAddress }, database) {
+export async function isLoginRateLimited({ identifierDigest, identifierDigests = [], ipAddress }, database) {
+  const identifierCandidates = identifierDigests.length ? identifierDigests : [identifierDigest];
   const subjects = [
-    {
+    ...identifierCandidates.map((candidate) => ({
       subjectType: "identifier",
-      keyVersion: identifierDigest.version,
-      digest: identifierDigest.digest
-    },
+      keyVersion: candidate.version,
+      digest: candidate.digest
+    })),
     ...ipDigests(ipAddress)
   ];
   const now = new Date();
