@@ -281,6 +281,7 @@ export async function submitRegistrationRequest({
         first_name: firstName || null,
         last_name: lastName || null,
         status: "pending",
+        expires_at: new Date(now.getTime() + 48 * 60 * 60 * 1000),
         created_at: now,
         updated_at: now
       });
@@ -447,7 +448,251 @@ export async function getPendingRegistrationRequest({ actorUserId, requestId }, 
   });
 }
 
-export async function approveRegistrationRequest({ actorUserId, requestId }, requestMeta = {}, database = db) {
+
+async function expireRegistrationRequest(trx, request, now = new Date()) {
+  await trx("registration_requests").where({ id: request.id }).update({
+    status: "expired",
+    expired_at: now < new Date(request.expires_at) ? new Date(request.expires_at) : now,
+    national_id_encrypted: null,
+    encryption_key_version: null,
+    password_hash: null,
+    mobile_encrypted: null,
+    mobile_encryption_key_version: null,
+    updated_at: now
+  });
+  await trx("registration_request_digests").where({ request_id: request.id }).del();
+  await trx("identity_verification_attempts")
+    .where({ registration_request_id: request.id })
+    .whereIn("status", ["initiated", "pending"])
+    .update({ status: "expired", finished_at: now, updated_at: now });
+}
+
+async function finalizeRegistrationRequestInTransaction(trx, request, requestMeta = {}) {
+  if (request.status !== "pending" ||
+      request.admin_review_status !== "approved" ||
+      request.identity_verification_status !== "verified" ||
+      !request.identity_verification_attempt_id) {
+    return null;
+  }
+
+  const now = new Date();
+  if (new Date(request.expires_at) <= now) {
+    await expireRegistrationRequest(trx, request, now);
+    return { requestId: request.id, status: "expired" };
+  }
+
+  const requestedRoles = await trx("registration_request_roles as rrr")
+    .join("roles as r", "r.id", "rrr.role_id")
+    .select("rrr.role_id", "r.code", "r.status", "r.scope_type", "r.is_assignable")
+    .where("rrr.request_id", request.id);
+
+  if (requestedRoles.length === 0 || requestedRoles.some((role) =>
+    role.status !== "active" || role.scope_type !== "school" || !role.is_assignable ||
+    String(role.code).toLowerCase() === SCHOOL_ADMIN_ROLE
+  )) {
+    throw new AppError("One or more requested roles are no longer assignable.", {
+      code: "REGISTRATION_ROLES_UNAVAILABLE",
+      statusCode: 409,
+      publicMessage: "یکی از نقش‌های درخواستی دیگر قابل تخصیص نیست."
+    });
+  }
+
+  const school = await trx("schools").where({ id: request.school_id }).forUpdate().first();
+  if (!school || school.status !== "active") {
+    throw new AppError("The school is not active.", {
+      code: "SCHOOL_NOT_AVAILABLE",
+      statusCode: 409,
+      publicMessage: "وضعیت هنرستان اجازه تکمیل ثبت‌نام را نمی‌دهد."
+    });
+  }
+
+  await lockNationalIdType(trx);
+  const normalizedId = decryptIdentifier({
+    userId: request.id,
+    identifierType: NATIONAL_ID_TYPE,
+    encryptedValue: request.national_id_encrypted,
+    encryptionKeyVersion: Number(request.encryption_key_version)
+  });
+  const candidates = await loadNationalIdDigestCandidates(trx, normalizedId);
+  const existing = await matchAnyDigest(
+    trx("user_identifier_digests").select("identifier_id"),
+    candidates
+  ).first();
+  if (existing) throw new IdentifierAlreadyExistsError();
+
+  const userId = randomUUID();
+  const userEncrypted = encryptIdentifier({
+    userId,
+    identifierType: NATIONAL_ID_TYPE,
+    value: normalizedId
+  });
+
+  await trx("users").insert({
+    id: userId, status: "active", created_at: now, updated_at: now
+  });
+  await trx("user_credentials").insert({
+    user_id: userId,
+    password_hash: request.password_hash,
+    must_change_password: false,
+    password_changed_at: now,
+    password_version: 1,
+    created_at: now,
+    updated_at: now
+  });
+
+  if (request.first_name || request.last_name) {
+    await trx("user_profiles").insert({
+      user_id: userId,
+      first_name: request.first_name,
+      last_name: request.last_name,
+      created_at: now,
+      updated_at: now
+    });
+  }
+
+  await claimIdentifier({
+    userId,
+    identifierType: NATIONAL_ID_TYPE,
+    value: normalizedId,
+    encryptedValue: userEncrypted.encryptedValue,
+    encryptionKeyVersion: userEncrypted.encryptionKeyVersion,
+    isPrimary: true,
+    isVerified: true,
+    verifiedAt: request.identity_verified_at
+  }, trx);
+
+  const adminUserId = request.admin_reviewed_by;
+  const actorType = request.admin_review_actor_type;
+
+  const [membership] = await trx("school_memberships").insert({
+    user_id: userId,
+    school_id: request.school_id,
+    status: "active",
+    joined_at: now,
+    approved_by: adminUserId,
+    approved_at: request.admin_reviewed_at,
+    created_at: now,
+    updated_at: now
+  }).returning(["id"]);
+
+  const [membershipRequest] = await trx("membership_requests").insert({
+    user_id: userId,
+    school_id: request.school_id,
+    membership_id: membership.id,
+    status: "approved",
+    request_message: "Initial registration request approved.",
+    decided_by: adminUserId,
+    decision_actor_type: actorType,
+    decided_at: now,
+    created_at: now,
+    updated_at: now
+  }).returning(["id"]);
+
+  const roleIds = requestedRoles.map((role) => role.role_id);
+  await trx("membership_request_roles").insert(roleIds.map((roleId) => ({
+    request_id: membershipRequest.id,
+    role_id: roleId,
+    requested_at: now
+  })));
+
+  await trx("membership_roles").insert(roleIds.map((roleId) => ({
+    membership_id: membership.id,
+    school_id: request.school_id,
+    role_id: roleId,
+    scope_type: "school",
+    scope_mode: "all_school",
+    assigned_by: adminUserId,
+    assigned_at: now,
+    status: "active"
+  })));
+
+  await trx("membership_history").insert({
+    membership_id: membership.id,
+    event_type: "membership_created",
+    new_status: "active",
+    actor_user_id: adminUserId,
+    actor_type: actorType,
+    reason: "Initial registration request approved.",
+    metadata: {
+      registration_request_id: request.id,
+      identity_verification_attempt_id: request.identity_verification_attempt_id
+    },
+    created_at: now
+  });
+
+  await trx("membership_request_decision_events").insert({
+    request_id: membershipRequest.id,
+    actor_user_id: adminUserId,
+    actor_type: actorType,
+    attempted_decision: "approve",
+    result: "accepted",
+    reason: "Initial registration request approved after identity verification.",
+    created_at: now
+  });
+
+  await trx("registration_requests").where({ id: request.id }).update({
+    status: "approved",
+    created_user_id: userId,
+    decided_by: adminUserId,
+    decision_actor_type: actorType,
+    decided_at: now,
+    national_id_encrypted: null,
+    encryption_key_version: null,
+    password_hash: null,
+    mobile_encrypted: null,
+    mobile_encryption_key_version: null,
+    updated_at: now
+  });
+  await trx("registration_request_digests").where({ request_id: request.id }).del();
+
+  await writeSecurityEvent(trx, {
+    eventType: "registration_request_approved",
+    actorUserId: adminUserId,
+    subjectUserId: userId,
+    schoolId: request.school_id,
+    ipAddress: requestMeta.ipAddress,
+    userAgent: requestMeta.userAgent,
+    metadata: {
+      registration_request_id: request.id,
+      membership_id: membership.id,
+      identity_verification_attempt_id: request.identity_verification_attempt_id
+    }
+  });
+
+  return {
+    requestId: request.id,
+    status: "approved",
+    userId,
+    membershipId: membership.id,
+    schoolId: request.school_id
+  };
+}
+
+export async function completeRegistrationAfterIdentityVerification(
+  { requestId }, requestMeta = {}, database = db
+) {
+  return database.transaction(async (trx) => {
+    const request = await trx("registration_requests")
+      .where({ id: requestId })
+      .forUpdate()
+      .first();
+
+    if (!request) throw notFoundError();
+    if (request.status !== "pending") throw alreadyDecidedError();
+
+    const now = new Date();
+    if (new Date(request.expires_at) <= now) {
+      await expireRegistrationRequest(trx, request, now);
+      return { requestId, status: "expired" };
+    }
+
+    return finalizeRegistrationRequestInTransaction(trx, request, requestMeta);
+  });
+}
+
+export async function approveRegistrationRequest(
+  { actorUserId, requestId }, requestMeta = {}, database = db
+) {
   return database.transaction(async (trx) => {
     const request = await trx("registration_requests")
       .where({ id: requestId })
@@ -459,10 +704,13 @@ export async function approveRegistrationRequest({ actorUserId, requestId }, req
     if (!actorType) throw forbiddenError();
     if (request.status !== "pending") throw alreadyDecidedError();
 
-    const school = await trx("schools")
-      .where({ id: request.school_id })
-      .forUpdate()
-      .first();
+    const now = new Date();
+    if (new Date(request.expires_at) <= now) {
+      await expireRegistrationRequest(trx, request, now);
+      return { requestId, status: "expired" };
+    }
+
+    const school = await trx("schools").where({ id: request.school_id }).forUpdate().first();
     if (!school || school.status !== "active") {
       throw new AppError("The school is not active.", {
         code: "SCHOOL_NOT_AVAILABLE",
@@ -471,171 +719,43 @@ export async function approveRegistrationRequest({ actorUserId, requestId }, req
       });
     }
 
-    const requestedRoles = await trx("registration_request_roles as rrr")
-      .join("roles as r", "r.id", "rrr.role_id")
-      .select("rrr.role_id", "r.code", "r.status", "r.scope_type", "r.is_assignable")
-      .where("rrr.request_id", requestId);
-
-    if (requestedRoles.length === 0 || requestedRoles.some((role) =>
-      role.status !== "active" || role.scope_type !== "school" || !role.is_assignable ||
-      String(role.code).toLowerCase() === SCHOOL_ADMIN_ROLE
-    )) {
-      throw new AppError("One or more requested roles are no longer assignable.", {
-        code: "REGISTRATION_ROLES_UNAVAILABLE",
-        statusCode: 409,
-        publicMessage: "یکی از نقش‌های درخواستی دیگر قابل تخصیص نیست."
-      });
+    if (request.admin_review_status !== "pending") {
+      throw alreadyDecidedError();
     }
-
-    await lockNationalIdType(trx);
-    const normalizedId = decryptIdentifier({
-      userId: requestId,
-      identifierType: NATIONAL_ID_TYPE,
-      encryptedValue: request.national_id_encrypted,
-      encryptionKeyVersion: Number(request.encryption_key_version)
-    });
-    const candidates = await loadNationalIdDigestCandidates(trx, normalizedId);
-    const existing = await matchAnyDigest(
-      trx("user_identifier_digests").select("identifier_id"),
-      candidates
-    ).first();
-    if (existing) throw new IdentifierAlreadyExistsError();
-
-    const userId = randomUUID();
-    const now = new Date();
-    const userEncrypted = encryptIdentifier({
-      userId,
-      identifierType: NATIONAL_ID_TYPE,
-      value: normalizedId
-    });
-
-    await trx("users").insert({ id: userId, status: "active", created_at: now, updated_at: now });
-    await trx("user_credentials").insert({
-      user_id: userId,
-      password_hash: request.password_hash,
-      must_change_password: false,
-      password_changed_at: now,
-      password_version: 1,
-      created_at: now,
-      updated_at: now
-    });
-
-    if (request.first_name || request.last_name) {
-      await trx("user_profiles").insert({
-        user_id: userId,
-        first_name: request.first_name,
-        last_name: request.last_name,
-        created_at: now,
-        updated_at: now
-      });
-    }
-
-    await claimIdentifier({
-      userId,
-      identifierType: NATIONAL_ID_TYPE,
-      value: normalizedId,
-      encryptedValue: userEncrypted.encryptedValue,
-      encryptionKeyVersion: userEncrypted.encryptionKeyVersion,
-      isPrimary: true,
-      isVerified: true,
-      verifiedAt: now
-    }, trx);
-
-    const [membership] = await trx("school_memberships").insert({
-      user_id: userId,
-      school_id: request.school_id,
-      status: "active",
-      joined_at: now,
-      approved_by: actorUserId,
-      approved_at: now,
-      created_at: now,
-      updated_at: now
-    }).returning(["id"]);
-
-    const [membershipRequest] = await trx("membership_requests").insert({
-      user_id: userId,
-      school_id: request.school_id,
-      membership_id: membership.id,
-      status: "approved",
-      request_message: "Initial registration request approved.",
-      decided_by: actorUserId,
-      decision_actor_type: actorType,
-      decided_at: now,
-      created_at: now,
-      updated_at: now
-    }).returning(["id"]);
-
-    const roleIds = requestedRoles.map((role) => role.role_id);
-    await trx("membership_request_roles").insert(roleIds.map((roleId) => ({
-      request_id: membershipRequest.id,
-      role_id: roleId,
-      requested_at: now
-    })));
-
-    await trx("membership_roles").insert(roleIds.map((roleId) => ({
-      membership_id: membership.id,
-      school_id: request.school_id,
-      role_id: roleId,
-      scope_type: "school",
-      scope_mode: "all_school",
-      assigned_by: actorUserId,
-      assigned_at: now,
-      status: "active"
-    })));
-
-    await trx("membership_history").insert({
-      membership_id: membership.id,
-      event_type: "membership_created",
-      new_status: "active",
-      actor_user_id: actorUserId,
-      actor_type: actorType,
-      reason: "Initial registration request approved.",
-      metadata: { registration_request_id: requestId },
-      created_at: now
-    });
-
-    await trx("membership_request_decision_events").insert({
-      request_id: membershipRequest.id,
-      actor_user_id: actorUserId,
-      actor_type: actorType,
-      attempted_decision: "approve",
-      result: "accepted",
-      reason: "Initial registration request approved.",
-      created_at: now
-    });
 
     await trx("registration_requests").where({ id: requestId }).update({
-      status: "approved",
-      created_user_id: userId,
-      decided_by: actorUserId,
-      decision_actor_type: actorType,
-      decided_at: now,
-      national_id_encrypted: null,
-      encryption_key_version: null,
-      password_hash: null,
+      admin_review_status: "approved",
+      admin_reviewed_by: actorUserId,
+      admin_reviewed_at: now,
+      admin_review_actor_type: actorType,
       updated_at: now
     });
-    await trx("registration_request_digests").where({ request_id: requestId }).del();
 
     await writeSecurityEvent(trx, {
-      eventType: "registration_request_approved",
+      eventType: "registration_request_admin_approved",
       actorUserId,
-      subjectUserId: userId,
       schoolId: request.school_id,
       ipAddress: requestMeta.ipAddress,
       userAgent: requestMeta.userAgent,
-      metadata: {
-        registration_request_id: requestId,
-        membership_id: membership.id
-      }
+      metadata: { registration_request_id: requestId }
     });
 
-    return {
+    const updatedRequest = {
+      ...request,
+      admin_review_status: "approved",
+      admin_reviewed_by: actorUserId,
+      admin_reviewed_at: now,
+      admin_review_actor_type: actorType
+    };
+    const finalized = await finalizeRegistrationRequestInTransaction(
+      trx, updatedRequest, requestMeta
+    );
+
+    return finalized || {
       requestId,
-      status: "approved",
-      userId,
-      membershipId: membership.id,
-      schoolId: request.school_id
+      status: "pending_identity_verification",
+      adminReviewStatus: "approved",
+      identityVerificationStatus: request.identity_verification_status
     };
   });
 }
@@ -664,6 +784,10 @@ export async function rejectRegistrationRequest({ actorUserId, requestId, reason
     const now = new Date();
     await trx("registration_requests").where({ id: requestId }).update({
       status: "rejected",
+      admin_review_status: "rejected",
+      admin_reviewed_by: actorUserId,
+      admin_reviewed_at: now,
+      admin_review_actor_type: actorType,
       decided_by: actorUserId,
       decision_actor_type: actorType,
       decided_at: now,
@@ -671,6 +795,8 @@ export async function rejectRegistrationRequest({ actorUserId, requestId, reason
       national_id_encrypted: null,
       encryption_key_version: null,
       password_hash: null,
+      mobile_encrypted: null,
+      mobile_encryption_key_version: null,
       updated_at: now
     });
     await trx("registration_request_digests").where({ request_id: requestId }).del();
