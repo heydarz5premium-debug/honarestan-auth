@@ -150,6 +150,10 @@ test("authentication HTTP API supports registration, login, refresh, logout and 
     });
     assert.equal(login.response.status, 200);
     assert.equal(login.json.data.user.mustChangePassword, false);
+    const identifierBucketAfterSuccess = await trx("login_rate_limits")
+      .where({ subject_type: "identifier" })
+      .first();
+    assert.equal(identifierBucketAfterSuccess, undefined);
 
     const parallelLogin = await request(baseUrl, "/api/v1/auth/login", {
       method: "POST",
