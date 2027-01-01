@@ -1,6 +1,9 @@
 import "dotenv/config";
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import db from "../config/database.js";
+import { assertDatabaseEnvironment } from "../config/env.js";
+import { getIdentifierHmacKeyring } from "../config/identifier-hmac-keys.js";
+import { getIdentifierEncryptionConfig } from "../config/identifier-encryption-keys.js";
 import { normalizeIdentifier } from "../services/identifier-normalization.js";
 import { validatePassword, hashPassword } from "../services/auth.service.js";
 import { encryptIdentifier } from "../services/identifier-encryption.service.js";
@@ -211,6 +214,10 @@ async function completeBootstrap() {
 }
 
 try {
+  assertDatabaseEnvironment();
+  getIdentifierHmacKeyring();
+  getIdentifierEncryptionConfig();
+
   const command = process.argv[2];
   if (command === "issue") {
     await issueOneTimeToken();
