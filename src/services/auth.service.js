@@ -2,6 +2,7 @@ import { randomBytes, randomUUID, createHash } from "node:crypto";
 import argon2 from "argon2";
 import db from "../config/database.js";
 import { AppError } from "../errors/app-error.js";
+import { env } from "../config/env.js";
 import { normalizeIdentifier } from "./identifier-normalization.js";
 import { decryptIdentifier } from "./identifier-encryption.service.js";
 import { findIdentifierByValue } from "./identifier-hmac.service.js";
@@ -61,8 +62,44 @@ export function validatePassword(password, identifierValue) {
   }
 }
 
+let activePasswordHashes = 0;
+const passwordHashQueue = [];
+
+function acquirePasswordHashSlot() {
+  if (activePasswordHashes < env.argon2MaxConcurrency) {
+    activePasswordHashes += 1;
+    return Promise.resolve(releasePasswordHashSlot);
+  }
+
+  if (passwordHashQueue.length >= env.argon2MaxQueue) {
+    throw new AppError("Password hashing capacity is currently exhausted.", {
+      code: "PASSWORD_HASH_CAPACITY_EXCEEDED",
+      statusCode: 503,
+      publicMessage: "ظرفیت امن پردازش رمز عبور موقتاً تکمیل است؛ کمی بعد دوباره تلاش کنید."
+    });
+  }
+
+  return new Promise((resolve) => {
+    passwordHashQueue.push(resolve);
+  });
+}
+
+function releasePasswordHashSlot() {
+  const next = passwordHashQueue.shift();
+  if (next) {
+    next(releasePasswordHashSlot);
+    return;
+  }
+  activePasswordHashes = Math.max(0, activePasswordHashes - 1);
+}
+
 export async function hashPassword(password) {
-  return argon2.hash(password, PASSWORD_OPTIONS);
+  const release = await acquirePasswordHashSlot();
+  try {
+    return await argon2.hash(password, PASSWORD_OPTIONS);
+  } finally {
+    release();
+  }
 }
 
 function tokenHash(token) {
