@@ -269,7 +269,7 @@ test("PostgreSQL refresh rotation and login throttling are safe across independe
     assert.ok(identifierBucket.blocked_until);
 
     const sharedIpDigest = createHmac("sha256", ipHmacKey)
-      .update("honarestan:login-rate-limit:ip:v1\\0", "utf8")
+      .update("honarestan:login-rate-limit:ip:v1\0", "utf8")
       .update(sharedIp, "utf8")
       .digest();
     const ipBucket = await databaseA("login_rate_limits")
@@ -316,7 +316,7 @@ test("PostgreSQL refresh rotation and login throttling are safe across independe
     );
 
     const secondIpDigest = createHmac("sha256", ipHmacKey)
-      .update("honarestan:login-rate-limit:ip:v1\\0", "utf8")
+      .update("honarestan:login-rate-limit:ip:v1\0", "utf8")
       .update(secondSharedIp, "utf8")
       .digest();
     const secondIpBucket = await databaseA("login_rate_limits")
