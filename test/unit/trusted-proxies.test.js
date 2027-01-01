@@ -29,6 +29,6 @@ test("rejects broad, named, malformed and empty proxy trust entries", () => {
     "10.0.0.1/not-a-prefix",
     "not-an-ip"
   ]) {
-    assert.throws(() => parseTrustedProxyCidrs(value), undefined, value);
+    assert.throws(() => parseTrustedProxyCidrs(value), Error, value);
   }
 });
