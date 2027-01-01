@@ -95,6 +95,25 @@ async function identifierDigest(value, database = db) {
   return { version: active.version, digest: createIdentifierDigest("national_id", value, active.key) };
 }
 
+async function identifierRateLimitDigests(value, database = db) {
+  const rows = await database("user_identifier_hmac_keys")
+    .select("key_version", "key_state")
+    .where({ identifier_type: "national_id" })
+    .whereNot({ key_state: "retired" });
+  const keyring = getIdentifierHmacKeyring().get("national_id");
+  return rows.map((row) => {
+    const version = Number(row.key_version);
+    const key = keyring?.get(version);
+    if (!key) {
+      throw new AppError("A registered HMAC key required for rate-limit lookup is missing.", {
+        code: "IDENTIFIER_KEY_CONFIGURATION_ERROR", statusCode: 500,
+        publicMessage: "پیکربندی امن کلیدهای شناسه کامل نیست."
+      });
+    }
+    return { version, digest: createIdentifierDigest("national_id", value, key) };
+  });
+}
+
 async function writeLoginAttempt({ userId = null, digest, ipAddress = null, userAgent = null, result, failureReason = null }, database = db) {
   await database("login_attempts").insert({
     user_id: userId, identifier_digest: digest.digest,
@@ -185,7 +204,8 @@ export async function login({ nationalId, password }, requestMeta = {}, database
   const normalizedId = normalizeIdentifier("national_id", nationalId);
   if (typeof password !== "string" || password.length === 0 || password.length > 1024) throw publicAuthError();
   const digest = await identifierDigest(normalizedId, database);
-  if (await isLoginRateLimited({ identifierDigest: digest, ipAddress: requestMeta.ipAddress }, database)) {
+  const rateLimitDigests = await identifierRateLimitDigests(normalizedId, database);
+  if (await isLoginRateLimited({ identifierDigest: digest, identifierDigests: rateLimitDigests, ipAddress: requestMeta.ipAddress }, database)) {
     await writeLoginAttempt({ digest, ipAddress: requestMeta.ipAddress, userAgent: requestMeta.userAgent, result: "blocked", failureReason: "rate_limited" }, database);
     throw publicAuthError(429);
   }
