@@ -15,7 +15,8 @@ process.env.IDENTIFIER_HMAC_KEYS_JSON = JSON.stringify({
   national_id: { "1": randomBytes(32).toString("base64") }
 });
 process.env.IDENTIFIER_ENCRYPTION_KEYS_JSON = JSON.stringify({
-  national_id: { "1": randomBytes(32).toString("base64") }
+  national_id: { "1": randomBytes(32).toString("base64") },
+  mobile: { "1": randomBytes(32).toString("base64") }
 });
 process.env.IDENTIFIER_ENCRYPTION_ACTIVE_KEY_VERSION = "1";
 process.env.LOGIN_RATE_LIMIT_IP_HMAC_KEYS_JSON = JSON.stringify({ "1": randomBytes(32).toString("base64") });
@@ -251,6 +252,7 @@ test("authentication HTTP API supports registration, login, refresh, logout and 
       method: "POST",
       body: {
         nationalId,
+        mobile: "09123456789",
         password,
         firstName: "Integration",
         lastName: "Tester",
@@ -277,7 +279,7 @@ test("authentication HTTP API supports registration, login, refresh, logout and 
 
     const duplicatePending = await request(baseUrl, "/api/v1/auth/register", {
       method: "POST",
-      body: { nationalId, password, schoolId, roleIds: [schoolRoleId] }
+      body: { nationalId, mobile: "09123456789", password, schoolId, roleIds: [schoolRoleId] }
     });
     assert.equal(duplicatePending.response.status, 409);
 
@@ -285,6 +287,7 @@ test("authentication HTTP API supports registration, login, refresh, logout and 
       method: "POST",
       body: {
         nationalId: makeValidNationalId(),
+        mobile: "09123456789",
         password,
         schoolId,
         roleIds: [schoolAdminRole.id]
@@ -313,6 +316,29 @@ test("authentication HTTP API supports registration, login, refresh, logout and 
     );
     assert.equal(pendingDetails.response.status, 200);
     assert.equal(pendingDetails.json.data.request.nationalId, nationalId);
+
+
+    const verificationAttemptId = randomUUID();
+    const identityVerifiedAt = new Date();
+    await trx("identity_verification_attempts").insert({
+      id: verificationAttemptId,
+      registration_request_id: registrationRequest.json.data.request.id,
+      provider_code: "integration_mock",
+      provider_reference: randomUUID(),
+      idempotency_key: randomUUID(),
+      attempt_number: 1,
+      status: "verified",
+      expires_at: new Date(identityVerifiedAt.getTime() + 10 * 60 * 1000),
+      verified_at: identityVerifiedAt,
+      finished_at: identityVerifiedAt
+    });
+    await trx("registration_requests")
+      .where({ id: registrationRequest.json.data.request.id })
+      .update({
+        identity_verification_status: "verified",
+        identity_verified_at: identityVerifiedAt,
+        identity_verification_attempt_id: verificationAttemptId
+      });
 
     const approval = await request(
       baseUrl,
@@ -392,6 +418,7 @@ test("authentication HTTP API supports registration, login, refresh, logout and 
       method: "POST",
       body: {
         nationalId: makeValidNationalId(),
+        mobile: "09123456789",
         password: "Other-School-Password-2027!",
         schoolId: otherSchoolId,
         roleIds: [schoolRoleId]
@@ -433,6 +460,7 @@ test("authentication HTTP API supports registration, login, refresh, logout and 
       method: "POST",
       body: {
         nationalId: rejectedNationalId,
+        mobile: "09123456789",
         password,
         schoolId,
         roleIds: [schoolRoleId]
@@ -750,12 +778,36 @@ test("authentication HTTP API supports registration, login, refresh, logout and 
       method: "POST",
       body: {
         nationalId: concurrentNationalId,
+        mobile: "09123456789",
         password: "Concurrent-Test-2027!",
         schoolId,
         roleIds: [schoolRoleId]
       }
     });
     assert.equal(concurrentRegistration.response.status, 202);
+
+    const concurrentAttemptId = randomUUID();
+    const concurrentVerifiedAt = new Date();
+    await trx("identity_verification_attempts").insert({
+      id: concurrentAttemptId,
+      registration_request_id: concurrentRegistration.json.data.request.id,
+      provider_code: "integration_mock",
+      provider_reference: randomUUID(),
+      idempotency_key: randomUUID(),
+      attempt_number: 1,
+      status: "verified",
+      expires_at: new Date(concurrentVerifiedAt.getTime() + 10 * 60 * 1000),
+      verified_at: concurrentVerifiedAt,
+      finished_at: concurrentVerifiedAt
+    });
+    await trx("registration_requests")
+      .where({ id: concurrentRegistration.json.data.request.id })
+      .update({
+        identity_verification_status: "verified",
+        identity_verified_at: concurrentVerifiedAt,
+        identity_verification_attempt_id: concurrentAttemptId
+      });
+
     const concurrentApproval = await request(
       baseUrl,
       `/api/v1/auth/registration-requests/${concurrentRegistration.json.data.request.id}/approve`,
