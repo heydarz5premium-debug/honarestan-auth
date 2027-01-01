@@ -21,12 +21,14 @@ process.env.IDENTIFIER_ENCRYPTION_ACTIVE_KEY_VERSION = "1";
 process.env.LOGIN_RATE_LIMIT_IP_HMAC_KEYS_JSON = JSON.stringify({ "1": randomBytes(32).toString("base64") });
 process.env.LOGIN_RATE_LIMIT_IP_HMAC_ACTIVE_KEY_VERSION = "1";
 
-const [{ default: db }, { createApp }, { signAccessToken }, { encryptIdentifier }, { claimIdentifier }] = await Promise.all([
+const [{ default: db }, { createApp }, { signAccessToken }, { encryptIdentifier }, { claimIdentifier }, { createIdentifierDigest }, { getIdentifierHmacKeyring }] = await Promise.all([
   import("../../src/config/database.js"),
   import("../../src/app.js"),
   import("../../src/services/access-token.service.js"),
   import("../../src/services/identifier-encryption.service.js"),
-  import("../../src/services/identifier-hmac.service.js")
+  import("../../src/services/identifier-hmac.service.js"),
+  import("../../src/services/identifier-digest.js"),
+  import("../../src/config/identifier-hmac-keys.js")
 ]);
 
 function makeValidNationalId() {
@@ -413,6 +415,12 @@ test("authentication HTTP API supports registration, login, refresh, logout and 
 
     // A rejected request is scrubbed and cannot be used to log in.
     const rejectedNationalId = makeValidNationalId();
+    const rejectedIdentifierKey = getIdentifierHmacKeyring().get("national_id").get(1);
+    const rejectedIdentifierDigest = createIdentifierDigest(
+      "national_id",
+      rejectedNationalId,
+      rejectedIdentifierKey
+    );
     const rejectedRequest = await request(baseUrl, "/api/v1/auth/register", {
       method: "POST",
       body: {
@@ -454,10 +462,12 @@ test("authentication HTTP API supports registration, login, refresh, logout and 
     // login can prove it does not clear another identifier's rate-limit bucket.
     const rejectedLoginAttempt = await trx("login_attempts")
       .where({
+        identifier_digest: rejectedIdentifierDigest,
+        identifier_key_version: 1,
         result: "failure",
-        failure_reason: "invalid_credentials"
+        failure_reason: "invalid_credentials",
+        user_id: null
       })
-      .whereNull("user_id")
       .first();
     assert.ok(rejectedLoginAttempt, "Expected a recorded failed login attempt.");
 
