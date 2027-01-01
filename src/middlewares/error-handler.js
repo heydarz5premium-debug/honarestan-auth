@@ -10,18 +10,22 @@ export function errorHandler(error, req, res, next) {
       ? error.statusCode
       : 500;
 
-  // Do not print request bodies, credentials, tokens, or database details.
-  if (process.env.NODE_ENV === "production") {
-    console.error({
-      level: "error",
-      code: error.code || "INTERNAL_ERROR",
-      statusCode,
-      method: req.method,
-      path: req.path,
-      timestamp: new Date().toISOString()
-    });
-  } else {
-    console.error(error);
+  // Expected client errors (4xx) are part of normal API behavior and
+  // should not flood the console. Log only server-side failures.
+  if (statusCode >= 500) {
+    if (process.env.NODE_ENV === "production") {
+      // Never log request bodies, credentials, tokens, or raw database errors.
+      console.error({
+        level: "error",
+        code: error.code || "INTERNAL_ERROR",
+        statusCode,
+        method: req.method,
+        path: req.path,
+        timestamp: new Date().toISOString()
+      });
+    } else {
+      console.error(error);
+    }
   }
 
   res.status(statusCode).json({
