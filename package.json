@@ -15,7 +15,7 @@
     "db:seed": "knex --knexfile ./knexfile.cjs --env development seed:run",
     "test": "node --test test/unit/identifier-encryption.test.js test/unit/identifier-hmac.test.js test/unit/access-token.test.js test/unit/auth-password-policy.test.js test/unit/password-hashing.test.js test/unit/login-rate-limit.test.js test/unit/trusted-proxies.test.js",
     "test:integration": "node --test --test-concurrency=1 test/integration/auth-api-postgres.test.js test/integration/auth-refresh-postgres.test.js test/integration/identifier-hmac-postgres.test.js test/integration/auth-concurrency-postgres.test.js",
-    "db:migrate:test": "knex --knexfile ./knexfile.cjs --env test migrate:latest",
+    "db:migrate:test": "node ./scripts/migrate-test-db.cjs",
     "db:migrate:list:test": "knex --knexfile ./knexfile.cjs --env test migrate:list"
   },
   "dependencies": {
