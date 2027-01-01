@@ -8,7 +8,7 @@ import { claimIdentifier, findIdentifierByValue } from "./identifier-hmac.servic
 import { getIdentifierHmacKeyring } from "../config/identifier-hmac-keys.js";
 import { createIdentifierDigest } from "./identifier-digest.js";
 import { signAccessToken } from "./access-token.service.js";
-import { isLoginRateLimited, recordFailedLogin as incrementLoginRateLimit } from "./login-rate-limit.service.js";
+import { isLoginRateLimited, recordFailedLogin as incrementLoginRateLimit, resetIdentifierRateLimit } from "./login-rate-limit.service.js";
 
 const PASSWORD_OPTIONS = Object.freeze({
   type: argon2.argon2id,
@@ -255,6 +255,7 @@ export async function login({ nationalId, password }, requestMeta = {}, database
       userId: identifier.user_id, digest, ipAddress: requestMeta.ipAddress,
       userAgent: requestMeta.userAgent, result: "success"
     }, trx);
+    await resetIdentifierRateLimit(rateLimitDigests, trx);
     await writeSecurityEvent({
       eventType: "login_success", userId: identifier.user_id, sessionId: tokens.sessionId,
       ipAddress: requestMeta.ipAddress, userAgent: requestMeta.userAgent
