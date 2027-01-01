@@ -68,7 +68,7 @@ export function assertIdentityVerificationProviderConfiguration() {
   try { eventKeys = JSON.parse(rawEventKeys || ""); }
   catch { throw new Error("IDENTITY_VERIFICATION_EVENT_HMAC_KEYS_JSON must contain valid JSON."); }
   const activeVersionText = process.env.IDENTITY_VERIFICATION_EVENT_HMAC_ACTIVE_KEY_VERSION || "1";
-  if (!/^[1-9]\\d*$/.test(activeVersionText) ||
+  if (!/^[1-9]\d*$/.test(activeVersionText) ||
       !eventKeys || typeof eventKeys !== "object" || Array.isArray(eventKeys)) {
     throw new Error("Identity verification event fingerprint key configuration is invalid.");
   }
