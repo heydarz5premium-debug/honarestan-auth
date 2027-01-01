@@ -349,6 +349,13 @@ export async function changePassword({ userId, currentPassword, newPassword }, r
   try { currentVerified = await argon2.verify(credential.password_hash, currentPassword); }
   catch { currentVerified = false; }
   if (!currentVerified) throw publicAuthError();
+  if (currentPassword === newPassword) {
+    throw new AppError("The new password must differ from the current password.", {
+      code: "PASSWORD_UNCHANGED",
+      statusCode: 422,
+      publicMessage: "رمز عبور جدید باید با رمز فعلی متفاوت باشد."
+    });
+  }
 
   const storedIdentifier = await database("user_identifiers")
     .where({ user_id: userId, identifier_type: "national_id", status: "active" }).first();
