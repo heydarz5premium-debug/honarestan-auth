@@ -290,10 +290,59 @@ test("authentication HTTP API supports registration, login, refresh, logout and 
     });
     assert.equal(suspendedAccess.response.status, 401);
 
+    // Identifier-based throttling: the earlier failed attempts plus these
+    // attempts reach the 10-failure threshold; the next request is blocked.
+    for (let attempt = 0; attempt < 7; attempt += 1) {
+      const failed = await request(baseUrl, "/api/v1/auth/login", {
+        method: "POST",
+        body: { nationalId, password: "Another-Incorrect-Password-2027!" }
+      });
+      assert.equal(failed.response.status, 401);
+    }
+    const blockedByIdentifier = await request(baseUrl, "/api/v1/auth/login", {
+      method: "POST",
+      body: { nationalId, password: newPassword }
+    });
+    assert.equal(blockedByIdentifier.response.status, 429);
+
+    const identifierRateRow = await trx("login_rate_limits")
+      .where({ subject_type: "identifier" })
+      .first();
+    assert.ok(identifierRateRow);
+    assert.ok(identifierRateRow.attempt_count >= 10);
+    const ipRateRow = await trx("login_rate_limits")
+      .where({ subject_type: "ip" })
+      .first();
+    assert.ok(ipRateRow);
+    assert.ok(ipRateRow.attempt_count >= 10);
+
+    // Two overlapping HTTP refresh calls with the same token have one winner.
+    // The second presentation is treated as replay and revokes that session.
+    const concurrentNationalId = makeValidNationalId();
+    const concurrentRegistration = await request(baseUrl, "/api/v1/auth/register", {
+      method: "POST",
+      body: { nationalId: concurrentNationalId, password: "Concurrent-Test-2027!" }
+    });
+    assert.equal(concurrentRegistration.response.status, 201);
+    const concurrentRefreshBody = { refreshToken: concurrentRegistration.json.data.refreshToken };
+    const concurrentResults = await Promise.all([
+      request(baseUrl, "/api/v1/auth/refresh", { method: "POST", body: concurrentRefreshBody }),
+      request(baseUrl, "/api/v1/auth/refresh", { method: "POST", body: concurrentRefreshBody })
+    ]);
+    assert.deepEqual(
+      concurrentResults.map((item) => item.response.status).sort((a, b) => a - b),
+      [200, 401]
+    );
+    const winningRefresh = concurrentResults.find((item) => item.response.status === 200);
+    const concurrentSessionAfterReplay = await request(baseUrl, "/api/v1/auth/me", {
+      token: winningRefresh.json.data.accessToken
+    });
+    assert.equal(concurrentSessionAfterReplay.response.status, 401);
+
     const reuseEvents = await trx("security_events")
       .where({ event_type: "refresh_token_reuse_detected" })
       .count({ count: "*" }).first();
-    assert.equal(Number(reuseEvents.count), 1);
+    assert.equal(Number(reuseEvents.count), 2);
   } finally {
     try {
       if (serverListening) {
