@@ -1,9 +1,9 @@
-import { randomBytes, randomUUID, createHash, createHmac } from "node:crypto";
+import { randomBytes, randomUUID, createHash } from "node:crypto";
 import argon2 from "argon2";
 import db from "../config/database.js";
 import { AppError, IdentifierAlreadyExistsError } from "../errors/app-error.js";
 import { normalizeIdentifier } from "./identifier-normalization.js";
-import { encryptIdentifier } from "./identifier-encryption.service.js";
+import { encryptIdentifier, decryptIdentifier } from "./identifier-encryption.service.js";
 import { claimIdentifier, findIdentifierByValue } from "./identifier-hmac.service.js";
 import { getIdentifierHmacKeyring } from "../config/identifier-hmac-keys.js";
 import { createIdentifierDigest } from "./identifier-digest.js";
@@ -20,6 +20,7 @@ const IDLE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 const ABSOLUTE_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 const LOGIN_WINDOW_MS = 15 * 60 * 1000;
 const LOGIN_FAILURE_LIMIT = 10;
+let dummyHashPromise;
 
 function publicAuthError(statusCode = 401) {
   return new AppError("Authentication failed.", {
@@ -27,6 +28,12 @@ function publicAuthError(statusCode = 401) {
     statusCode,
     publicMessage: "شناسه ملی یا رمز عبور صحیح نیست."
   });
+}
+
+async function performDummyPasswordCheck(password) {
+  dummyHashPromise ??= argon2.hash(randomBytes(32).toString("base64url"), PASSWORD_OPTIONS);
+  const hash = await dummyHashPromise;
+  try { await argon2.verify(hash, password); } catch { /* Deliberately indistinguishable to callers. */ }
 }
 
 export function validatePassword(password, identifierValue) {
@@ -38,10 +45,8 @@ export function validatePassword(password, identifierValue) {
     });
   }
   const classes = [
-    /[a-z]/.test(password),
-    /[A-Z]/.test(password),
-    /[0-9]/.test(password),
-    /[^A-Za-z0-9]/.test(password)
+    /[a-z]/.test(password), /[A-Z]/.test(password),
+    /[0-9]/.test(password), /[^A-Za-z0-9]/.test(password)
   ].filter(Boolean).length;
   if (classes < 3) {
     throw new AppError("Password must use at least three character classes.", {
@@ -60,7 +65,6 @@ export function validatePassword(password, identifierValue) {
 function tokenHash(token) {
   return createHash("sha256").update(token, "utf8").digest();
 }
-
 function createRefreshToken() {
   return randomBytes(32).toString("base64url");
 }
@@ -89,49 +93,33 @@ async function identifierDigest(value, database = db) {
     .select("key_version", "key_state")
     .where({ identifier_type: "national_id" });
   const active = getWriteActiveHmacKey(rows);
-  return {
-    version: active.version,
-    digest: createIdentifierDigest("national_id", value, active.key)
-  };
+  return { version: active.version, digest: createIdentifierDigest("national_id", value, active.key) };
 }
 
 async function writeLoginAttempt({ userId = null, digest, ipAddress = null, userAgent = null, result, failureReason = null }, database = db) {
   await database("login_attempts").insert({
-    user_id: userId,
-    identifier_digest: digest.digest,
-    identifier_key_version: digest.version,
-    ip_address: ipAddress,
-    user_agent: userAgent,
-    attempt_type: "password_login",
-    result,
-    failure_reason: failureReason
+    user_id: userId, identifier_digest: digest.digest,
+    identifier_key_version: digest.version, ip_address: ipAddress,
+    user_agent: userAgent, attempt_type: "password_login",
+    result, failure_reason: failureReason
   });
 }
 
 async function isRateLimited(digest, database = db) {
   const since = new Date(Date.now() - LOGIN_WINDOW_MS);
   const result = await database("login_attempts")
-    .where({
-      identifier_digest: digest.digest,
-      identifier_key_version: digest.version,
-      result: "failure"
-    })
+    .where({ identifier_digest: digest.digest, identifier_key_version: digest.version, result: "failure" })
     .andWhere("created_at", ">=", since)
-    .count({ count: "*" })
-    .first();
+    .count({ count: "*" }).first();
   return Number(result.count) >= LOGIN_FAILURE_LIMIT;
 }
 
 async function writeSecurityEvent({ eventType, userId = null, sessionId = null, ipAddress = null, userAgent = null, severity = "info", metadata = {} }, trx = db) {
   await trx("security_events").insert({
-    event_type: eventType,
-    severity,
-    actor_user_id: userId,
-    subject_user_id: userId,
-    // security_events requires actor_user_id whenever session_id is populated.
+    event_type: eventType, severity,
+    actor_user_id: userId, subject_user_id: userId,
     session_id: userId ? sessionId : null,
-    ip_address: ipAddress,
-    user_agent: userAgent,
+    ip_address: ipAddress, user_agent: userAgent,
     metadata: { ...metadata, ...(sessionId ? { session_id: sessionId } : {}) }
   });
 }
@@ -143,80 +131,56 @@ async function createSession(userId, credentialVersion, requestMeta = {}, trx = 
   const sessionId = randomUUID();
   const familyId = randomUUID();
   const refreshToken = createRefreshToken();
-  const refreshExpiresAt = absoluteExpiry;
 
   await trx("user_sessions").insert({
-    id: sessionId,
-    user_id: userId,
-    credential_version: credentialVersion,
-    auth_method: "password",
-    device_name: requestMeta.deviceName || null,
-    device_type: "unknown",
-    ip_address: requestMeta.ipAddress || null,
-    last_ip_address: requestMeta.ipAddress || null,
-    user_agent: requestMeta.userAgent || null,
-    created_at: now,
-    last_activity_at: now,
-    idle_expires_at: idleExpiry,
-    expires_at: absoluteExpiry
+    id: sessionId, user_id: userId, credential_version: credentialVersion,
+    auth_method: "password", device_name: requestMeta.deviceName || null,
+    device_type: "unknown", ip_address: requestMeta.ipAddress || null,
+    last_ip_address: requestMeta.ipAddress || null, user_agent: requestMeta.userAgent || null,
+    created_at: now, last_activity_at: now,
+    idle_expires_at: idleExpiry, expires_at: absoluteExpiry
   });
   await trx("refresh_tokens").insert({
-    id: randomUUID(),
-    session_id: sessionId,
-    family_id: familyId,
-    token_hash: tokenHash(refreshToken),
-    expires_at: refreshExpiresAt,
-    issued_at: now,
-    created_at: now
+    id: randomUUID(), session_id: sessionId, family_id: familyId,
+    token_hash: tokenHash(refreshToken), expires_at: absoluteExpiry,
+    issued_at: now, created_at: now
   });
-
   return {
     accessToken: signAccessToken({ userId, sessionId, credentialVersion }),
-    refreshToken,
-    tokenType: "Bearer",
-    expiresIn: 900,
-    sessionId
+    refreshToken, tokenType: "Bearer", expiresIn: 900, sessionId
   };
 }
 
 export async function registerAccount({ nationalId, password, firstName = null, lastName = null }, requestMeta = {}) {
   const normalizedId = normalizeIdentifier("national_id", nationalId);
   validatePassword(password, normalizedId);
-
   const passwordHash = await argon2.hash(password, PASSWORD_OPTIONS);
-  const encrypted = encryptIdentifier({ userId: "pending", value: normalizedId });
-  // Encryption AAD binds the ciphertext to the actual user UUID, so re-encrypt after generating it.
   const userId = randomUUID();
-  const finalEncrypted = encryptIdentifier({ userId, value: normalizedId });
+  const encrypted = encryptIdentifier({ userId, value: normalizedId });
 
   try {
     return await db.transaction(async (trx) => {
       await trx("users").insert({ id: userId, status: "active" });
       await trx("user_credentials").insert({
-        user_id: userId,
-        password_hash: passwordHash,
-        must_change_password: false,
-        password_changed_at: new Date(),
-        password_version: 1
+        user_id: userId, password_hash: passwordHash,
+        must_change_password: false, password_changed_at: new Date(), password_version: 1
       });
       if (firstName || lastName) {
         await trx("user_profiles").insert({
-          user_id: userId,
-          first_name: firstName || null,
-          last_name: lastName || null
+          user_id: userId, first_name: firstName || null, last_name: lastName || null
         });
       }
       await claimIdentifier({
-        userId,
-        identifierType: "national_id",
-        value: normalizedId,
-        encryptedValue: finalEncrypted.encryptedValue,
-        encryptionKeyVersion: finalEncrypted.encryptionKeyVersion,
-        isPrimary: true,
-        isVerified: false
+        userId, identifierType: "national_id", value: normalizedId,
+        encryptedValue: encrypted.encryptedValue,
+        encryptionKeyVersion: encrypted.encryptionKeyVersion,
+        isPrimary: true, isVerified: false
       }, trx);
       const tokens = await createSession(userId, 1, requestMeta, trx);
-      await writeSecurityEvent({ eventType: "account_registered", userId, sessionId: tokens.sessionId, ipAddress: requestMeta.ipAddress, userAgent: requestMeta.userAgent }, trx);
+      await writeSecurityEvent({
+        eventType: "account_registered", userId, sessionId: tokens.sessionId,
+        ipAddress: requestMeta.ipAddress, userAgent: requestMeta.userAgent
+      }, trx);
       return { user: { id: userId, status: "active", firstName, lastName }, ...tokens };
     });
   } catch (error) {
@@ -237,21 +201,27 @@ export async function login({ nationalId, password }, requestMeta = {}) {
 
   const identifier = await findIdentifierByValue({ value: normalizedId });
   if (!identifier || identifier.user_status !== "active") {
-    await writeLoginAttempt({ userId: identifier?.user_id || null, digest, ipAddress: requestMeta.ipAddress, userAgent: requestMeta.userAgent, result: "failure", failureReason: "invalid_credentials" });
+    await performDummyPasswordCheck(password);
+    await writeLoginAttempt({
+      userId: identifier?.user_id || null, digest, ipAddress: requestMeta.ipAddress,
+      userAgent: requestMeta.userAgent, result: "failure", failureReason: "invalid_credentials"
+    });
     throw publicAuthError();
   }
 
   const credential = await db("user_credentials").where({ user_id: identifier.user_id }).first();
   let verified = false;
   if (credential?.password_hash) {
-    try {
-      verified = await argon2.verify(credential.password_hash, password);
-    } catch {
-      verified = false;
-    }
+    try { verified = await argon2.verify(credential.password_hash, password); }
+    catch { verified = false; }
+  } else {
+    await performDummyPasswordCheck(password);
   }
   if (!verified) {
-    await writeLoginAttempt({ userId: identifier.user_id, digest, ipAddress: requestMeta.ipAddress, userAgent: requestMeta.userAgent, result: "failure", failureReason: "invalid_credentials" });
+    await writeLoginAttempt({
+      userId: identifier.user_id, digest, ipAddress: requestMeta.ipAddress,
+      userAgent: requestMeta.userAgent, result: "failure", failureReason: "invalid_credentials"
+    });
     throw publicAuthError();
   }
 
@@ -260,14 +230,26 @@ export async function login({ nationalId, password }, requestMeta = {}) {
     const currentCredential = await trx("user_credentials").where({ user_id: identifier.user_id }).forUpdate().first();
     if (!currentUser || currentUser.status !== "active" || !currentCredential ||
         currentCredential.password_version !== credential.password_version) {
-      await writeLoginAttempt({ userId: identifier.user_id, digest, ipAddress: requestMeta.ipAddress, userAgent: requestMeta.userAgent, result: "failure", failureReason: "account_unavailable" }, trx);
+      await writeLoginAttempt({
+        userId: identifier.user_id, digest, ipAddress: requestMeta.ipAddress,
+        userAgent: requestMeta.userAgent, result: "failure", failureReason: "account_unavailable"
+      }, trx);
       return null;
     }
     const tokens = await createSession(identifier.user_id, currentCredential.password_version, requestMeta, trx);
-    await writeLoginAttempt({ userId: identifier.user_id, digest, ipAddress: requestMeta.ipAddress, userAgent: requestMeta.userAgent, result: "success" }, trx);
-    await writeSecurityEvent({ eventType: "login_success", userId: identifier.user_id, sessionId: tokens.sessionId, ipAddress: requestMeta.ipAddress, userAgent: requestMeta.userAgent }, trx);
+    await writeLoginAttempt({
+      userId: identifier.user_id, digest, ipAddress: requestMeta.ipAddress,
+      userAgent: requestMeta.userAgent, result: "success"
+    }, trx);
+    await writeSecurityEvent({
+      eventType: "login_success", userId: identifier.user_id, sessionId: tokens.sessionId,
+      ipAddress: requestMeta.ipAddress, userAgent: requestMeta.userAgent
+    }, trx);
     return {
-      user: { id: identifier.user_id, status: currentUser.status, mustChangePassword: currentCredential.must_change_password },
+      user: {
+        id: identifier.user_id, status: currentUser.status,
+        mustChangePassword: currentCredential.must_change_password
+      },
       ...tokens
     };
   });
@@ -278,30 +260,29 @@ export async function login({ nationalId, password }, requestMeta = {}) {
 async function revokeSession(trx, sessionId, userId, reason) {
   const now = new Date();
   await trx("user_sessions").where({ id: sessionId, user_id: userId }).whereNull("revoked_at").update({
-    revoked_at: now,
-    revoked_by: userId,
-    revocation_reason: reason
+    revoked_at: now, revoked_by: userId, revocation_reason: reason
   });
   await trx("refresh_tokens").where({ session_id: sessionId }).whereNull("revoked_at").update({
-    revoked_at: now,
-    revocation_reason: reason
+    revoked_at: now, revocation_reason: reason
   });
 }
 
 export async function rotateRefreshToken(rawToken, requestMeta = {}) {
   if (typeof rawToken !== "string" || rawToken.length < 32 || rawToken.length > 256) throw publicAuthError();
-  const hash = tokenHash(rawToken);
   const outcome = await db.transaction(async (trx) => {
-    const token = await trx("refresh_tokens").where({ token_hash: hash }).forUpdate().first();
+    const token = await trx("refresh_tokens").where({ token_hash: tokenHash(rawToken) }).forUpdate().first();
     if (!token) return { invalid: true };
-
     const session = await trx("user_sessions").where({ id: token.session_id }).forUpdate().first();
     if (!session) return { invalid: true };
-
     const now = new Date();
+
     if (token.used_at || token.revoked_at) {
       await revokeSession(trx, session.id, session.user_id, "refresh_token_reuse");
-      await writeSecurityEvent({ eventType: "refresh_token_reuse_detected", userId: session.user_id, ipAddress: requestMeta.ipAddress, userAgent: requestMeta.userAgent, severity: "critical", metadata: { family_id: token.family_id } }, trx);
+      await writeSecurityEvent({
+        eventType: "refresh_token_reuse_detected", userId: session.user_id,
+        ipAddress: requestMeta.ipAddress, userAgent: requestMeta.userAgent,
+        severity: "critical", metadata: { family_id: token.family_id }
+      }, trx);
       return { replay: true };
     }
 
@@ -317,34 +298,28 @@ export async function rotateRefreshToken(rawToken, requestMeta = {}) {
 
     const nextRawToken = createRefreshToken();
     const nextId = randomUUID();
-    await trx("refresh_tokens").where({ id: token.id }).update({ used_at: now, replaced_by_token_id: nextId });
+    await trx("refresh_tokens").where({ id: token.id }).update({
+      used_at: now, replaced_by_token_id: nextId
+    });
     await trx("refresh_tokens").insert({
-      id: nextId,
-      session_id: token.session_id,
-      family_id: token.family_id,
-      token_hash: tokenHash(nextRawToken),
-      parent_token_id: token.id,
-      expires_at: token.expires_at,
-      issued_at: now,
-      created_at: now
+      id: nextId, session_id: token.session_id, family_id: token.family_id,
+      token_hash: tokenHash(nextRawToken), parent_token_id: token.id,
+      expires_at: token.expires_at, issued_at: now, created_at: now
     });
     const nextIdleExpiry = new Date(Math.min(now.getTime() + IDLE_TTL_MS, new Date(session.expires_at).getTime()));
     await trx("user_sessions").where({ id: session.id }).update({
-      last_activity_at: now,
-      idle_expires_at: nextIdleExpiry,
+      last_activity_at: now, idle_expires_at: nextIdleExpiry,
       last_ip_address: requestMeta.ipAddress || session.last_ip_address
     });
     return {
-      accessToken: signAccessToken({ userId: session.user_id, sessionId: session.id, credentialVersion: session.credential_version }),
-      refreshToken: nextRawToken,
-      tokenType: "Bearer",
-      expiresIn: 900,
-      sessionId: session.id
+      accessToken: signAccessToken({
+        userId: session.user_id, sessionId: session.id,
+        credentialVersion: session.credential_version
+      }),
+      refreshToken: nextRawToken, tokenType: "Bearer", expiresIn: 900, sessionId: session.id
     };
   });
-
-  if (outcome.replay) throw publicAuthError();
-  if (outcome.invalid) throw publicAuthError();
+  if (outcome.replay || outcome.invalid) throw publicAuthError();
   return outcome;
 }
 
@@ -359,47 +334,51 @@ export async function logout({ userId, sessionId }) {
 export async function changePassword({ userId, currentPassword, newPassword }, requestMeta = {}) {
   if (typeof currentPassword !== "string" || currentPassword.length === 0) throw publicAuthError();
   const credential = await db("user_credentials").where({ user_id: userId }).first();
-  if (!credential || !(await argon2.verify(credential.password_hash, currentPassword))) throw publicAuthError();
-  const identifierRow = await db("user_identifiers as ui")
-    .join("user_identifier_digests as d", "d.identifier_id", "ui.id")
-    .where({ "ui.user_id": userId, "ui.identifier_type": "national_id", "ui.status": "active" })
-    .select("d.hmac_key_version", "d.digest")
-    .first();
-  // Password must not contain the national ID; decrypt only inside the service boundary.
-  const { decryptIdentifier } = await import("./identifier-encryption.service.js");
-  const storedIdentifier = await db("user_identifiers").where({ user_id: userId, identifier_type: "national_id", status: "active" }).first();
+  if (!credential) throw publicAuthError();
+  let currentVerified = false;
+  try { currentVerified = await argon2.verify(credential.password_hash, currentPassword); }
+  catch { currentVerified = false; }
+  if (!currentVerified) throw publicAuthError();
+
+  const storedIdentifier = await db("user_identifiers")
+    .where({ user_id: userId, identifier_type: "national_id", status: "active" }).first();
   const nationalId = storedIdentifier ? decryptIdentifier({
     userId, identifierType: "national_id",
     encryptedValue: storedIdentifier.encrypted_value,
     encryptionKeyVersion: storedIdentifier.encryption_key_version
   }) : null;
   validatePassword(newPassword, nationalId);
-
   const nextHash = await argon2.hash(newPassword, PASSWORD_OPTIONS);
+
   await db.transaction(async (trx) => {
+    const user = await trx("users").where({ id: userId }).forUpdate().first();
     const locked = await trx("user_credentials").where({ user_id: userId }).forUpdate().first();
-    if (!locked || locked.password_version !== credential.password_version ||
-        !(await argon2.verify(locked.password_hash, currentPassword))) throw publicAuthError();
+    if (!user || user.status !== "active" || !locked ||
+        locked.password_version !== credential.password_version) throw publicAuthError();
+    let stillValid = false;
+    try { stillValid = await argon2.verify(locked.password_hash, currentPassword); }
+    catch { stillValid = false; }
+    if (!stillValid) throw publicAuthError();
+
     await trx("user_credentials").where({ user_id: userId }).update({
-      password_hash: nextHash,
-      must_change_password: false,
-      password_changed_at: new Date(),
-      password_updated_by: userId,
-      password_version: locked.password_version + 1,
-      updated_at: new Date()
+      password_hash: nextHash, must_change_password: false,
+      password_changed_at: new Date(), password_updated_by: userId,
+      password_version: locked.password_version + 1, updated_at: new Date()
     });
-    const sessions = await trx("user_sessions").where({ user_id: userId }).whereNull("revoked_at").select("id");
+    const sessions = await trx("user_sessions")
+      .where({ user_id: userId }).whereNull("revoked_at").select("id");
     const now = new Date();
     await trx("user_sessions").where({ user_id: userId }).whereNull("revoked_at").update({
-      revoked_at: now,
-      revoked_by: userId,
-      revocation_reason: "password_changed"
+      revoked_at: now, revoked_by: userId, revocation_reason: "password_changed"
     });
-    await trx("refresh_tokens").whereIn("session_id", sessions.map((s) => s.id)).whereNull("revoked_at").update({
-      revoked_at: now,
-      revocation_reason: "password_changed"
-    });
-    await writeSecurityEvent({ eventType: "password_changed", userId, ipAddress: requestMeta.ipAddress, userAgent: requestMeta.userAgent, metadata: { revoked_session_count: sessions.length } }, trx);
+    if (sessions.length) {
+      await trx("refresh_tokens").whereIn("session_id", sessions.map((s) => s.id))
+        .whereNull("revoked_at").update({ revoked_at: now, revocation_reason: "password_changed" });
+    }
+    await writeSecurityEvent({
+      eventType: "password_changed", userId, ipAddress: requestMeta.ipAddress,
+      userAgent: requestMeta.userAgent, metadata: { revoked_session_count: sessions.length }
+    }, trx);
   });
   return { success: true, sessionsRevoked: true };
 }
