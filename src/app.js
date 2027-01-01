@@ -28,7 +28,13 @@ export function createApp({ database = db } = {}) {
     allowedHeaders: ["Content-Type", "Authorization", "X-Request-Id", "X-Device-Name"]
   }));
 
-  app.use(express.json({ limit: "16kb", strict: true }));
+  app.use(express.json({
+    limit: "16kb",
+    strict: true,
+    verify(req, res, buffer) {
+      req.rawBody = Buffer.from(buffer);
+    }
+  }));
   app.use(express.urlencoded({ extended: false, limit: "16kb" }));
 
   app.get("/", (req, res) => {
