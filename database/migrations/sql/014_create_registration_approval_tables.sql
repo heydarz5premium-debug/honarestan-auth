@@ -156,7 +156,7 @@ BEGIN
     IF EXISTS (
         SELECT 1 FROM public.roles
         WHERE LOWER(code) = 'platform_super_admin'
-          AND scope_type <> 'platform'
+          AND (scope_type <> 'platform' OR status <> 'active')
     ) THEN
         RAISE EXCEPTION 'platform_super_admin must have platform scope.';
     END IF;
@@ -164,7 +164,7 @@ BEGIN
     IF EXISTS (
         SELECT 1 FROM public.roles
         WHERE LOWER(code) = 'school_admin'
-          AND scope_type <> 'school'
+          AND (scope_type <> 'school' OR status <> 'active')
     ) THEN
         RAISE EXCEPTION 'school_admin must have school scope.';
     END IF;
