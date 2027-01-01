@@ -296,6 +296,26 @@ export async function processIdentityVerificationCallback(
 ) {
   const provider = getIdentityVerificationProvider();
   const callback = await provider.verifyCallback({ rawBody, signature });
+  if (!callback ||
+      typeof callback.providerEventId !== "string" ||
+      callback.providerEventId.length < 1 ||
+      callback.providerEventId.length > 200 ||
+      typeof callback.providerReference !== "string" ||
+      callback.providerReference.length < 1 ||
+      callback.providerReference.length > 200 ||
+      typeof callback.eventType !== "string" ||
+      callback.eventType.length < 1 ||
+      callback.eventType.length > 100 ||
+      !["verified", "failed"].includes(callback.outcome) ||
+      (callback.metadata !== undefined &&
+        (!callback.metadata || typeof callback.metadata !== "object" ||
+         Array.isArray(callback.metadata)))) {
+    throw new AppError("Identity provider adapter returned an invalid callback result.", {
+      code: "IDENTITY_CALLBACK_INVALID",
+      statusCode: 400,
+      publicMessage: "ساختار پیام تأیید هویت معتبر نیست."
+    });
+  }
   const fingerprint = eventFingerprint(rawBody);
   const now = new Date();
 
