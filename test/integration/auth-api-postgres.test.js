@@ -512,9 +512,10 @@ test("authentication HTTP API supports registration, login, refresh, logout and 
     assert.ok(ipRateRow);
     assert.ok(ipRateRow.attempt_count >= 10);
 
-    // IP throttling is shared across distinct identifiers from the same
-    // client address. The IP failures accumulated across prior logins plus these requests reach 30.
-    for (let attempt = 0; attempt < 18; attempt += 1) {
+    // Isolate the IP threshold assertion from the earlier registration/login checks.
+    await trx("login_rate_limits").where({ subject_type: "ip" }).del();
+    // IP throttling is shared across distinct identifiers from the same client address.
+    for (let attempt = 0; attempt < 30; attempt += 1) {
       const failedFromSameIp = await request(baseUrl, "/api/v1/auth/login", {
         method: "POST",
         body: {
