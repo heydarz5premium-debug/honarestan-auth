@@ -399,6 +399,18 @@ test("authentication HTTP API supports registration, login, refresh, logout and 
     assert.equal(identityCallback.response.status, 200);
     assert.equal(identityCallback.json.data.status, "approved");
     const completedRegistration = identityCallback.json.data;
+    const finalPublicStatus = await request(
+      baseUrl,
+      `/api/v1/auth/registration-requests/${registrationRequest.json.data.request.id}/status`,
+      {
+        method: "POST",
+        body: { verificationKey: registrationRequest.json.data.verificationKey }
+      }
+    );
+    assert.equal(finalPublicStatus.response.status, 200);
+    assert.equal(finalPublicStatus.json.data.status, "approved");
+    assert.equal(finalPublicStatus.json.data.adminReviewStatus, "approved");
+    assert.equal(finalPublicStatus.json.data.identityVerificationStatus, "verified");
     assert.equal(await trx("registration_request_digests").where({
       request_id: registrationRequest.json.data.request.id
     }).count({ count: "*" }).first().then((row) => Number(row.count)), 0);
