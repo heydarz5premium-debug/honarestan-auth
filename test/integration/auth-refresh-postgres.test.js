@@ -41,6 +41,16 @@ test("refresh-token rotation persists a valid parent/child chain in PostgreSQL",
       password_version: 1,
       must_change_password: false
     });
+    await db("user_identifiers").insert({
+      user_id: userId,
+      identifier_type: "national_id",
+      encrypted_value: Buffer.from("integration-test-encrypted-identifier"),
+      encryption_key_version: 1,
+      is_primary: true,
+      is_verified: true,
+      verified_at: now,
+      status: "active"
+    });
     await db("user_sessions").insert({
       id: sessionId,
       user_id: userId,
@@ -95,6 +105,7 @@ test("refresh-token rotation persists a valid parent/child chain in PostgreSQL",
   } finally {
     await db("refresh_tokens").where({ session_id: sessionId }).del();
     await db("user_sessions").where({ id: sessionId }).del();
+    await db("user_identifiers").where({ user_id: userId }).del();
     await db("user_credentials").where({ user_id: userId }).del();
     await db("users").where({ id: userId }).del();
     await db.destroy();
