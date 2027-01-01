@@ -40,11 +40,11 @@ All application paths that claim or change ownership of an identifier must use t
 2. Deploy the new key alongside all currently non-retired keys to every application instance. Do not change the database state until all instances have the new material.
 3. In a controlled database transaction, first call `SELECT public.lock_user_identifier_type('national_id')`, then change the old `write_active` row to `read_only` and insert or promote the new version to `write_active`. The rotation transaction must use the same advisory lock as claims so registry changes cannot interleave with identifier claims. Respect the partial unique index allowing only one write-active key.
 4. New identifier claims write digests for both old and new non-retired versions. Lookups calculate both.
-5. Existing identifiers must be backfilled under the per-identifier-type advisory lock before an old version can be retired. Backfill must decrypt each active identifier, normalize it, calculate the new digest, and insert it idempotently. Never attempt to reconstruct plaintext from an old HMAC digest.
-6. Verify that every identifier requiring lookup has the new digest and that no application instance still depends on the old version.
+5. Existing permanent identifiers and pending registration requests must be backfilled under the per-identifier-type advisory lock before an old version can be retired. For permanent identifiers, decrypt each active identifier. For pending registration requests, decrypt each pending request using its request UUID as the encryption context. Normalize each value, calculate the new digest, and insert it idempotently. Never attempt to reconstruct plaintext from an old HMAC digest.
+6. Verify that every active user identifier and every pending registration request has the new digest, and that no application instance still depends on the old version.
 7. Only then mark the old key `retired`. Keep the old secret available until all required migration and rollback windows have ended. Do not delete the registry row while digest rows reference it; Migration 013's foreign key prevents that.
 
-Rotation/backfill is an operational procedure and is not automated by the current service module. Do not retire a key until a separately reviewed backfill job and reconciliation report have succeeded.
+Rotation/backfill is an operational procedure and is not automated by the current service module. Do not retire a key until a separately reviewed backfill job and reconciliation report have succeeded. In particular, do not retire a key while any pending row in `registration_request_digests` still references that version; otherwise pending-request duplicate detection across key versions can be weakened. Keep the corresponding HMAC secret configured until those pending requests are approved or rejected, or until their digests have been safely backfilled.
 
 ## Error handling and privacy
 
