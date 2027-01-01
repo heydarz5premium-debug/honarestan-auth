@@ -173,6 +173,7 @@ async function reviewerTypeForSchool(trx, actorUserId, schoolId) {
       "r.status": "active"
     })
     .whereRaw("LOWER(r.code) = ?", [PLATFORM_ADMIN_ROLE])
+    .forShare()
     .first();
 
   if (platformAdmin) return "platform_admin";
@@ -192,6 +193,7 @@ async function reviewerTypeForSchool(trx, actorUserId, schoolId) {
       "sm.status": "active"
     })
     .whereRaw("LOWER(r.code) = ?", [SCHOOL_ADMIN_ROLE])
+    .forShare()
     .first();
 
   return schoolAdmin ? "school_admin" : null;
