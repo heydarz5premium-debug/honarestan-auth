@@ -62,7 +62,6 @@ async function expireRequest(trx, request, now) {
     password_hash: null,
     mobile_encrypted: null,
     mobile_encryption_key_version: null,
-    verification_challenge_hash: null,
     updated_at: now
   });
   await trx("registration_request_digests").where({ request_id: request.id }).del();
@@ -438,7 +437,6 @@ export async function processIdentityVerificationCallback(
           identity_verification_status: verified ? "verified" : "failed",
           identity_verified_at: verified ? now : null,
           identity_verification_attempt_id: verified ? attempt.id : null,
-          verification_challenge_hash: verified ? null : request.verification_challenge_hash,
           updated_at: now
         });
 
