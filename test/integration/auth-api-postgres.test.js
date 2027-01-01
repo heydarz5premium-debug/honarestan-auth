@@ -315,7 +315,7 @@ test("authentication HTTP API supports registration, login, refresh, logout and 
       .first();
     assert.ok(approvedMembership);
     assert.equal(approvedMembership.status, "active");
-    assert.equal(approvedMembership.approved_by, adminUserId);
+    assert.equal(approvedMembership.approved_by, schoolAdminUserId);
     const assignedRegistrationRole = await trx("membership_roles")
       .where({ membership_id: approvedMembership.id, role_id: schoolRoleId })
       .first();
