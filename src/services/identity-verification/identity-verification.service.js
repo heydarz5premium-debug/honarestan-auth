@@ -259,6 +259,7 @@ export async function startIdentityVerification(
         !(providerResult.expiresAt instanceof Date) ||
         Number.isNaN(providerResult.expiresAt.getTime()) ||
         providerResult.expiresAt <= new Date() ||
+        providerResult.expiresAt > prepared.expiresAt ||
         providerResult.expiresAt > new Date(prepared.requestExpiresAt) ||
         (providerResult.metadata !== undefined &&
           (!providerResult.metadata || typeof providerResult.metadata !== "object" ||
