@@ -18,7 +18,7 @@ export function createMockIdentityProvider() {
   return Object.freeze({
     code: "mock",
 
-    async initiate({ requestId, idempotencyKey }) {
+    async initiate({ requestId, idempotencyKey, expiresAt }) {
       if (!requestId || !idempotencyKey) {
         throw new AppError("Identity provider initiation context is incomplete.", {
           code: "IDENTITY_PROVIDER_REQUEST_INVALID",
@@ -27,7 +27,7 @@ export function createMockIdentityProvider() {
       }
       return {
         providerReference: randomUUID(),
-        expiresAt: new Date(Date.now() + 10 * 60 * 1000),
+        expiresAt: expiresAt instanceof Date ? expiresAt : new Date(Date.now() + 10 * 60 * 1000),
         metadata: { provider_mode: "mock" }
       };
     },
