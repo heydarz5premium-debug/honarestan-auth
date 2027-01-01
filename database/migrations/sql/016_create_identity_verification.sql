@@ -126,6 +126,7 @@ ALTER TABLE public.registration_requests
     OR
     (mobile_encrypted IS NOT NULL
       AND octet_length(mobile_encrypted) > 0
+      AND mobile_encryption_key_version IS NOT NULL
       AND mobile_encryption_key_version > 0)
   );
 
