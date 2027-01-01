@@ -234,7 +234,11 @@ export async function startIdentityVerification(
         providerResult.providerReference.length < 1 ||
         providerResult.providerReference.length > 200 ||
         !(providerResult.expiresAt instanceof Date) ||
-        Number.isNaN(providerResult.expiresAt.getTime())) {
+        Number.isNaN(providerResult.expiresAt.getTime()) ||
+        providerResult.expiresAt <= new Date() ||
+        (providerResult.metadata !== undefined &&
+          (!providerResult.metadata || typeof providerResult.metadata !== "object" ||
+           Array.isArray(providerResult.metadata)))) {
       throw new Error("Identity provider returned an invalid initiation response.");
     }
 
