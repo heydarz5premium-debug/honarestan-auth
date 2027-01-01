@@ -243,10 +243,10 @@ test("PostgreSQL refresh rotation and login throttling are safe across independe
     // including the read-only version left behind during HMAC rotation.
     const registeredIdentifierDigests = [
       { version: 1, digest: createHmac("sha256", identifierHmacKeyV1)
-        .update("honarestan:identifier:v1\\0national_id\\0", "utf8")
+        .update("honarestan:identifier:v1\0national_id\0", "utf8")
         .update(nationalId, "utf8").digest() },
       { version: 2, digest: createHmac("sha256", identifierHmacKeyV2)
-        .update("honarestan:identifier:v1\\0national_id\\0", "utf8")
+        .update("honarestan:identifier:v1\0national_id\0", "utf8")
         .update(nationalId, "utf8").digest() }
     ];
     const seededAt = new Date();
