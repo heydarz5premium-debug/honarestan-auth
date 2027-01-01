@@ -248,6 +248,7 @@ async function writeSecurityEvent(trx, {
 
 export async function submitRegistrationRequest({
   nationalId,
+  mobile,
   password,
   firstName = null,
   lastName = null,
@@ -255,6 +256,7 @@ export async function submitRegistrationRequest({
   roleIds
 }, requestMeta = {}, database = db) {
   const normalizedId = normalizeIdentifier(NATIONAL_ID_TYPE, nationalId);
+  const normalizedMobile = normalizeIdentifier("mobile", mobile);
   validatePassword(password, normalizedId);
   const passwordHash = await hashPassword(password);
   const requestId = randomUUID();
@@ -262,6 +264,11 @@ export async function submitRegistrationRequest({
     userId: requestId,
     identifierType: NATIONAL_ID_TYPE,
     value: normalizedId
+  });
+  const encryptedMobile = encryptIdentifier({
+    userId: requestId,
+    identifierType: "mobile",
+    value: normalizedMobile
   });
 
   try {
@@ -277,6 +284,8 @@ export async function submitRegistrationRequest({
         school_id: schoolId,
         national_id_encrypted: encrypted.encryptedValue,
         encryption_key_version: encrypted.encryptionKeyVersion,
+        mobile_encrypted: encryptedMobile.encryptedValue,
+        mobile_encryption_key_version: encryptedMobile.encryptionKeyVersion,
         password_hash: passwordHash,
         first_name: firstName || null,
         last_name: lastName || null,
@@ -314,7 +323,7 @@ export async function submitRegistrationRequest({
           schoolId,
           createdAt: now
         },
-        message: "درخواست ثبت‌نام شما برای بررسی مدیر ارسال شد."
+        message: "درخواست ثبت‌نام ثبت شد؛ تأیید مالکیت کد ملی و بررسی مدیر دو مرحله مستقل هستند."
       };
     });
   } catch (error) {
