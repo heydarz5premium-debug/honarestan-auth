@@ -953,3 +953,67 @@ export async function getRegistrationRequestStatus(
     expiresAt: request.expires_at
   };
 }
+
+
+export async function cancelRegistrationRequest(
+  { actorUserId, requestId, reason }, requestMeta = {}, database = db
+) {
+  const cancellationReason = typeof reason === "string" ? reason.trim() : "";
+  if (!cancellationReason || cancellationReason.length > 1000) {
+    throw new AppError("A cancellation reason between 1 and 1000 characters is required.", {
+      code: "INVALID_CANCELLATION_REASON",
+      statusCode: 422,
+      publicMessage: "برای لغو درخواست، دلیل معتبر الزامی است."
+    });
+  }
+
+  return database.transaction(async (trx) => {
+    const request = await trx("registration_requests")
+      .where({ id: requestId })
+      .forUpdate()
+      .first();
+
+    if (!request) throw notFoundError();
+    const actorType = await reviewerTypeForSchool(trx, actorUserId, request.school_id);
+    if (!actorType) throw forbiddenError();
+    if (request.status !== "pending") throw alreadyDecidedError();
+
+    const now = new Date();
+    if (new Date(request.expires_at) <= now) {
+      await expireRegistrationRequest(trx, request, now);
+      return { requestId, status: "expired" };
+    }
+
+    await trx("registration_requests").where({ id: requestId }).update({
+      status: "cancelled",
+      cancelled_at: now,
+      cancelled_by: actorUserId,
+      cancellation_reason: cancellationReason,
+      national_id_encrypted: null,
+      encryption_key_version: null,
+      password_hash: null,
+      mobile_encrypted: null,
+      mobile_encryption_key_version: null,
+      updated_at: now
+    });
+    await trx("registration_request_digests").where({ request_id: requestId }).del();
+    await trx("identity_verification_attempts")
+      .where({ registration_request_id: requestId })
+      .whereIn("status", ["initiated", "pending"])
+      .update({ status: "cancelled", finished_at: now, updated_at: now });
+
+    await writeSecurityEvent(trx, {
+      eventType: "registration_request_cancelled",
+      actorUserId,
+      schoolId: request.school_id,
+      ipAddress: requestMeta.ipAddress,
+      userAgent: requestMeta.userAgent,
+      metadata: {
+        registration_request_id: requestId,
+        decision_actor_type: actorType
+      }
+    });
+
+    return { requestId, status: "cancelled" };
+  });
+}
