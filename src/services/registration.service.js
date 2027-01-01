@@ -7,6 +7,7 @@ import { normalizeIdentifier } from "./identifier-normalization.js";
 import { decryptIdentifier, encryptIdentifier } from "./identifier-encryption.service.js";
 import { claimIdentifier } from "./identifier-hmac.service.js";
 import { hashPassword, validatePassword } from "./auth.service.js";
+import { consumeRegistrationRateLimit } from "./registration-rate-limit.service.js";
 
 const NATIONAL_ID_TYPE = "national_id";
 const PLATFORM_ADMIN_ROLE = "platform_super_admin";
@@ -258,6 +259,11 @@ export async function submitRegistrationRequest({
   const normalizedId = normalizeIdentifier(NATIONAL_ID_TYPE, nationalId);
   const normalizedMobile = normalizeIdentifier("mobile", mobile);
   validatePassword(password, normalizedId);
+  await consumeRegistrationRateLimit({
+    nationalId: normalizedId,
+    mobile: normalizedMobile,
+    ipAddress: requestMeta.ipAddress
+  }, database);
   const passwordHash = await hashPassword(password);
   const requestId = randomUUID();
   const verificationKey = randomBytes(32).toString("base64url");
