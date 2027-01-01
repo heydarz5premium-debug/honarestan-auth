@@ -85,6 +85,7 @@ Never point integration tests at the primary database. The suite explicitly refu
 ## Current limitations before production
 
 - Rate-limit state is shared through PostgreSQL, not an in-memory cache. Counter increments use atomic upserts, so concurrent failures are not lost; requests that passed the initial check before the threshold was reached may still finish. Operational cleanup of expired `login_rate_limits` rows should be scheduled; the table can otherwise grow over time.
+- The public registration endpoint does not yet have a dedicated request/IP throttle. Because Argon2id hashing is intentionally CPU-intensive, apply an edge/API rate limit before exposing registration to untrusted high-volume traffic; this remains a production-readiness item.
 - When deployed behind a reverse proxy, configure `TRUST_PROXY_CIDRS` with only the proxy's exact IP/CIDR range. Express uses forwarded client IP headers only when the immediate proxy peer is trusted. The application must not be directly reachable from untrusted networks around that proxy. Without this setting, forwarded headers are ignored and the socket peer address is used.
 - No OTP, email/phone verification, account recovery, administrator-created account flow, or membership-request workflow is included here.
 - The API should only be exposed over HTTPS in deployment.
