@@ -10,7 +10,8 @@ import {
   listPendingRegistrationRequests,
   getPendingRegistrationRequest,
   approveRegistrationRequest,
-  rejectRegistrationRequest
+  rejectRegistrationRequest,
+  getRegistrationRequestStatus
 } from "../services/registration.service.js";
 import { AppError } from "../errors/app-error.js";
 import {
@@ -127,7 +128,7 @@ export function createAuthRouter({ database = db } = {}) {
   });
 
 
-  // Public retry endpoint protected by the one-time registration capability.
+  // Public retry endpoint protected by a request-scoped verification capability.
   // This is not an authenticated session and cannot access any other API.
   router.post("/registration-requests/:requestId/identity-verification/start", async (req, res, next) => {
     try {
@@ -136,6 +137,21 @@ export function createAuthRouter({ database = db } = {}) {
       const result = await startIdentityVerification({ requestId, verificationKey }, database, requestMeta(req));
       noStore(res);
       res.status(202).json({ success: true, data: result });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+
+  router.post("/registration-requests/:requestId/status", async (req, res, next) => {
+    try {
+      const { requestId } = parseParams(requestIdSchema, req.params);
+      const { verificationKey } = parseBody(verificationStartSchema, req.body);
+      const result = await getRegistrationRequestStatus(
+        { requestId, verificationKey }, requestMeta(req), database
+      );
+      noStore(res);
+      res.status(200).json({ success: true, data: result });
     } catch (error) {
       next(error);
     }
