@@ -250,7 +250,8 @@ export async function startIdentityVerification(
       requestId,
       nationalId: prepared.nationalId,
       mobile: prepared.mobile,
-      idempotencyKey: prepared.idempotencyKey
+      idempotencyKey: prepared.idempotencyKey,
+      expiresAt: prepared.expiresAt
     });
 
     if (!providerResult ||
