@@ -36,7 +36,7 @@ function getIpKeyring() {
     }
     const next = new Map();
     for (const [versionText, encoded] of Object.entries(parsed)) {
-      if (!/^[1-9]\\d*$/.test(versionText) || Number(versionText) > 32767 ||
+      if (!/^[1-9]\d*$/.test(versionText) || Number(versionText) > 32767 ||
           typeof encoded !== "string" ||
           !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(encoded)) {
         throw new AppError("Invalid IP rate-limit HMAC key entry.", {
@@ -79,7 +79,7 @@ function ipDigests(ipAddress) {
     subjectType: "ip",
     keyVersion: version,
     digest: createHmac("sha256", key)
-      .update("honarestan:login-rate-limit:ip:v1\\0", "utf8")
+      .update("honarestan:login-rate-limit:ip:v1\0", "utf8")
       .update(normalized, "utf8").digest(),
     limit: IP_LIMIT
   }));
