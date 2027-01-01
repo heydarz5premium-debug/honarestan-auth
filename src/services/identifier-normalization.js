@@ -55,9 +55,9 @@ export function normalizeMobile(input) {
     });
   }
 
-  const compact = toAsciiDigits(input.trim()).replace(/[\\s()-]/g, "");
-  const digits = compact.replace(/^(?:\\+98|0098|98)/, "0");
-  if (!/^09\\d{9}$/.test(digits)) {
+  const compact = toAsciiDigits(input.trim()).replace(/[\s()-]/g, "");
+  const digits = compact.replace(/^(?:\+98|0098|98)/, "0");
+  if (!/^09\d{9}$/.test(digits)) {
     throw new AppError("Iranian mobile number format is invalid.", {
       code: "INVALID_IDENTIFIER",
       statusCode: 422,
