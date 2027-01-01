@@ -13,7 +13,8 @@ function isValidProxyEntry(value) {
   if (!/^\d+$/.test(prefixText)) return false;
   const prefix = Number(prefixText);
   const maxPrefix = family === 4 ? 32 : 128;
-  return Number.isInteger(prefix) && prefix >= 0 && prefix <= maxPrefix;
+  // A /0 subnet trusts every possible peer and is equivalent to trust-all.
+  return Number.isInteger(prefix) && prefix >= 1 && prefix <= maxPrefix;
 }
 
 /**
