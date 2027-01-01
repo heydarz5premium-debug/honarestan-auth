@@ -151,6 +151,16 @@ test("PostgreSQL refresh rotation and login throttling are safe across independe
       key_state: "write_active"
     });
 
+    const [connectionA, connectionB] = await Promise.all([
+      databaseA.raw("SELECT pg_backend_pid() AS pid"),
+      databaseB.raw("SELECT pg_backend_pid() AS pid")
+    ]);
+    assert.notEqual(
+      connectionA.rows[0].pid,
+      connectionB.rows[0].pid,
+      "The race test must use two distinct PostgreSQL backend connections."
+    );
+
     const appA = createApp({ database: databaseA });
     const appB = createApp({ database: databaseB });
     const listeningA = await startServer(appA);
