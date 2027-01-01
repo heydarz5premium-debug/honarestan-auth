@@ -35,7 +35,9 @@ exports.down = async function (knex) {
       DROP CONSTRAINT chk_registration_requests_identity_fields,
       DROP CONSTRAINT fk_registration_request_verified_attempt,
       DROP CONSTRAINT chk_registration_request_mobile_encryption,
+      DROP CONSTRAINT chk_registration_request_verification_challenge,
       DROP COLUMN identity_verification_attempt_id,
+      DROP COLUMN verification_challenge_hash,
       DROP COLUMN mobile_encryption_key_version,
       DROP COLUMN mobile_encrypted;
 
