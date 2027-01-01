@@ -59,6 +59,8 @@ Review access is restricted to:
 - A user with the active platform role code `platform_super_admin`, who can review requests for any school.
 - A user with an active `school_admin` role in an active membership at the same school as the request.
 
+Migration 014 creates these two canonical reviewer role records if they do not already exist. It does not assign the platform-super-admin role to an account; that initial trusted assignment remains a separate controlled bootstrap operation.
+
 Applicants cannot request the `school_admin` role through self-registration. It must be assigned through the administrator-controlled role-management process.
 
 Approval and rejection lock the request row. The first committed decision wins; a later competing decision receives a conflict response. Approval runs in one database transaction: it checks the school and requested roles again, checks permanent identifier uniqueness, creates the user and credentials, claims the national ID, creates the school membership and approved membership-request history, assigns the requested roles, and marks the registration request approved. The pending copy of the encrypted national ID and password hash, and its request-only HMAC digests, are then removed. No session or token is issued by the approval endpoint; the applicant logs in after approval.
