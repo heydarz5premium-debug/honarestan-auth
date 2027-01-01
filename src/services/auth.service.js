@@ -215,7 +215,7 @@ export async function login({ nationalId, password }, requestMeta = {}, database
   }
 
   const identifier = await findIdentifierByValue({ value: normalizedId }, database);
-  if (!identifier || identifier.user_status !== "active") {
+  if (!identifier || identifier.user_status !== "active" || !identifier.is_verified) {
     await performDummyPasswordCheck(password);
     await writeLoginAttempt({
       userId: identifier?.user_id || null, digest, ipAddress: requestMeta.ipAddress,
@@ -324,7 +324,16 @@ export async function rotateRefreshToken(rawToken, requestMeta = {}, database = 
 
     const user = await trx("users").where({ id: session.user_id }).first();
     const credential = await trx("user_credentials").where({ user_id: session.user_id }).first();
-    if (!user || user.status !== "active" || !credential ||
+    const verifiedIdentifier = await trx("user_identifiers")
+      .where({
+        user_id: session.user_id,
+        identifier_type: "national_id",
+        is_primary: true,
+        is_verified: true,
+        status: "active"
+      })
+      .first();
+    if (!user || user.status !== "active" || !credential || !verifiedIdentifier ||
         credential.password_version !== session.credential_version ||
         session.revoked_at || session.idle_expires_at <= now ||
         session.expires_at <= now || token.expires_at <= now) {
