@@ -325,6 +325,12 @@ export async function submitRegistrationRequest({
 
 export async function listPendingRegistrationRequests({ actorUserId }, database = db) {
   return database.transaction(async (trx) => {
+    const activeActor = await trx("users")
+      .where({ id: actorUserId, status: "active" })
+      .forShare()
+      .first();
+    if (!activeActor) throw forbiddenError();
+
     const platformAdmin = await trx("platform_user_roles as pur")
       .join("roles as r", "r.id", "pur.role_id")
       .where({
