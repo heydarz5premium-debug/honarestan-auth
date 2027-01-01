@@ -41,7 +41,7 @@ function getKeyring() {
 
     const next = new Map();
     for (const [versionText, encoded] of Object.entries(parsed)) {
-      if (!/^[1-9]\\d*$/.test(versionText) || Number(versionText) > 32767 ||
+      if (!/^[1-9]\d*$/.test(versionText) || Number(versionText) > 32767 ||
           typeof encoded !== "string" ||
           !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(encoded)) {
         throw new AppError("Invalid registration rate-limit HMAC key entry.", {
@@ -77,7 +77,7 @@ function normalizeIp(value) {
 function readPositiveInteger(name, fallback, min = 1, max = 86400) {
   const raw = process.env[name];
   if (raw === undefined || raw === "") return fallback;
-  if (!/^\\d+$/.test(raw)) {
+  if (!/^\d+$/.test(raw)) {
     throw new AppError(`${name} must be a positive integer.`, {
       code: "REGISTRATION_RATE_LIMIT_CONFIGURATION_ERROR",
       statusCode: 500
@@ -105,7 +105,7 @@ function subjectsFor({ nationalId, mobile, ipAddress }) {
     limitType: type,
     keyVersion: version,
     digest: createHmac("sha256", key)
-      .update(`honarestan:registration-rate-limit:${type}:v1\\0`, "utf8")
+      .update(`honarestan:registration-rate-limit:${type}:v1\0`, "utf8")
       .update(value, "utf8")
       .digest(),
     limit: readPositiveInteger(
