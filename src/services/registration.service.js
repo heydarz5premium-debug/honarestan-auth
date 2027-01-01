@@ -865,3 +865,37 @@ export async function rejectRegistrationRequest({ actorUserId, requestId, reason
     return { requestId, status: "rejected" };
   });
 }
+
+
+export async function expireDueRegistrationRequests(database = db, batchSize = 100) {
+  if (!Number.isInteger(batchSize) || batchSize < 1 || batchSize > 1000) {
+    throw new AppError("Invalid registration expiry batch size.", {
+      code: "INVALID_BATCH_SIZE",
+      statusCode: 422
+    });
+  }
+
+  return database.transaction(async (trx) => {
+    const now = new Date();
+    const dueRequests = await trx("registration_requests")
+      .where({ status: "pending" })
+      .andWhere("expires_at", "<=", now)
+      .orderBy("expires_at", "asc")
+      .forUpdate()
+      .skipLocked()
+      .limit(batchSize);
+
+    for (const request of dueRequests) {
+      await expireRegistrationRequest(trx, request, now);
+    }
+
+    const deletedBuckets = await trx("registration_rate_limit_buckets")
+      .where("expires_at", "<=", now)
+      .del();
+
+    return {
+      expiredRequests: dueRequests.length,
+      deletedRateLimitBuckets: Number(deletedBuckets)
+    };
+  });
+}
