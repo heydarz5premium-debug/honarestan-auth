@@ -271,6 +271,17 @@ test("authentication HTTP API supports registration, login, refresh, logout and 
     });
     assert.equal(duplicatePending.response.status, 409);
 
+    const selfRequestedAdminRole = await request(baseUrl, "/api/v1/auth/register", {
+      method: "POST",
+      body: {
+        nationalId: makeValidNationalId(),
+        password,
+        schoolId,
+        roleIds: [schoolAdminRole.id]
+      }
+    });
+    assert.equal(selfRequestedAdminRole.response.status, 422);
+
     const unauthenticatedMe = await request(baseUrl, "/api/v1/auth/me");
     assert.equal(unauthenticatedMe.response.status, 401);
 
@@ -309,6 +320,7 @@ test("authentication HTTP API supports registration, login, refresh, logout and 
     assert.equal(approvedRequest.status, "approved");
     assert.equal(approvedRequest.national_id_encrypted, null);
     assert.equal(approvedRequest.password_hash, null);
+    assert.equal(await trx("user_sessions").count({ count: "*" }).first().then((row) => Number(row.count)), 2);
 
     const approvedMembership = await trx("school_memberships")
       .where({ user_id: approval.json.data.userId, school_id: schoolId })
