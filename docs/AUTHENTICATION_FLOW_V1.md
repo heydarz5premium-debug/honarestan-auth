@@ -36,7 +36,7 @@ The application startup now fails closed if the access-token secret or identifie
 - User-chosen passwords must be 12–128 characters and meet the current character-class policy.
 - Access tokens are signed HS256 JWTs with a 15-minute lifetime and are checked against the live session and credential version on each authenticated request.
 - Refresh tokens are random 256-bit opaque values. Only SHA-256 hashes are stored in PostgreSQL.
-- Refresh rotation is transactional. Reuse of a previously used/revoked refresh token revokes the associated session and its refresh-token family.
+- Refresh rotation is transactional. Reuse of a previously used refresh token revokes the associated session and its refresh-token family; presenting a token revoked by logout or password change is rejected without being misclassified as replay.
 - Session idle lifetime is 7 days; absolute lifetime is 30 days.
 - Changing a password increments `password_version` and revokes all active sessions.
 - Login failures are recorded in `login_attempts`; the current identifier-based threshold is 10 failures in 15 minutes.
@@ -50,7 +50,7 @@ The registration endpoint creates a platform user and a profile, stores the nati
 1. Configure the required environment variables with real test-only secrets.
 2. Run `npm ci`.
 3. Run `npm test`.
-4. Run the existing PostgreSQL integration test only with `NODE_ENV=test` and `DB_NAME=honarestan_auth_migration_test`.
+4. Run the PostgreSQL HTTP/API and service integration tests only with `NODE_ENV=test` and `DB_NAME=honarestan_auth_migration_test`. The HTTP API test runs inside a rollback-only transaction and leaves no fixtures behind.
 
 Do not point integration tests at the primary database. No migration is needed for this branch; it relies on the already-approved schema through migration 013.
 
@@ -60,4 +60,4 @@ Do not point integration tests at the primary database. No migration is needed f
 - No OTP, email/phone verification, account recovery, administrator-created account flow, or membership-request workflow is included here.
 - The API should only be exposed over HTTPS in deployment.
 - The current refresh-token endpoint accepts the refresh token in a JSON body; clients must keep it in secure platform storage and never log it.
-- Run full PostgreSQL integration and concurrency/replay tests on the dedicated test database before considering a merge.
+- The current integration suite covers the HTTP registration/login/refresh/logout/password-change paths and basic refresh replay. A dedicated simultaneous-refresh concurrency test and distributed IP-based throttling test are still required before considering a merge.
