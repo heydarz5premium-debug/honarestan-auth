@@ -316,6 +316,31 @@ test("authentication HTTP API supports registration, login, refresh, logout and 
     assert.ok(ipRateRow);
     assert.ok(ipRateRow.attempt_count >= 10);
 
+    // IP throttling is shared across distinct identifiers from the same
+    // client address. The preceding failures plus these requests reach 30.
+    for (let attempt = 0; attempt < 20; attempt += 1) {
+      const failedFromSameIp = await request(baseUrl, "/api/v1/auth/login", {
+        method: "POST",
+        body: {
+          nationalId: makeValidNationalId(),
+          password: "Incorrect-Password-For-Unknown-User!"
+        }
+      });
+      assert.equal(failedFromSameIp.response.status, 401);
+    }
+    const blockedByIp = await request(baseUrl, "/api/v1/auth/login", {
+      method: "POST",
+      body: {
+        nationalId: makeValidNationalId(),
+        password: "Another-Incorrect-Password-2027!"
+      }
+    });
+    assert.equal(blockedByIp.response.status, 429);
+    const ipRateRowAtLimit = await trx("login_rate_limits")
+      .where({ subject_type: "ip" })
+      .first();
+    assert.ok(ipRateRowAtLimit.attempt_count >= 30);
+
     // Two overlapping HTTP refresh calls with the same token have one winner.
     // The second presentation is treated as replay and revokes that session.
     const concurrentNationalId = makeValidNationalId();
