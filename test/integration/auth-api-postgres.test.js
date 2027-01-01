@@ -171,6 +171,70 @@ test("authentication HTTP API supports registration, login, refresh, logout and 
       credentialVersion: 1
     });
 
+    // Seed a school administrator scoped only to this school.
+    const schoolAdminRole = await trx("roles")
+      .whereRaw("LOWER(code) = ?", ["school_admin"])
+      .first();
+    assert.ok(schoolAdminRole, "Migration 014 must create the canonical school reviewer role.");
+    const schoolAdminUserId = randomUUID();
+    const schoolAdminNationalId = makeValidNationalId();
+    const schoolAdminSessionId = randomUUID();
+    await trx("users").insert({ id: schoolAdminUserId, status: "active" });
+    await trx("user_credentials").insert({
+      user_id: schoolAdminUserId,
+      password_hash: "integration-school-admin-placeholder-hash",
+      password_version: 1
+    });
+    const schoolAdminEncrypted = encryptIdentifier({
+      userId: schoolAdminUserId,
+      identifierType: "national_id",
+      value: schoolAdminNationalId
+    });
+    await claimIdentifier({
+      userId: schoolAdminUserId,
+      identifierType: "national_id",
+      value: schoolAdminNationalId,
+      encryptedValue: schoolAdminEncrypted.encryptedValue,
+      encryptionKeyVersion: schoolAdminEncrypted.encryptionKeyVersion,
+      isPrimary: true,
+      isVerified: true,
+      verifiedAt: now
+    }, trx);
+    const [schoolAdminMembership] = await trx("school_memberships").insert({
+      user_id: schoolAdminUserId,
+      school_id: schoolId,
+      status: "active",
+      joined_at: now,
+      approved_by: adminUserId,
+      approved_at: now
+    }).returning(["id"]);
+    await trx("membership_roles").insert({
+      membership_id: schoolAdminMembership.id,
+      school_id: schoolId,
+      role_id: schoolAdminRole.id,
+      scope_type: "school",
+      scope_mode: "all_school",
+      assigned_by: adminUserId,
+      assigned_at: now,
+      status: "active"
+    });
+    await trx("user_sessions").insert({
+      id: schoolAdminSessionId,
+      user_id: schoolAdminUserId,
+      credential_version: 1,
+      auth_method: "password",
+      device_type: "unknown",
+      created_at: now,
+      last_activity_at: now,
+      idle_expires_at: new Date(now.getTime() + 7 * 24 * 60 * 60 * 1000),
+      expires_at: adminExpiry
+    });
+    const schoolAdminAccessToken = signAccessToken({
+      userId: schoolAdminUserId,
+      sessionId: schoolAdminSessionId,
+      credentialVersion: 1
+    });
+
     // Registration creates only a pending request: no user, permanent
     // identifier, session, access token or refresh token exists yet.
     const registrationRequest = await request(baseUrl, "/api/v1/auth/register", {
@@ -215,11 +279,16 @@ test("authentication HTTP API supports registration, login, refresh, logout and 
     });
     assert.equal(pendingList.response.status, 200);
     assert.equal(pendingList.json.data.requests.length, 1);
+    const schoolAdminPendingList = await request(baseUrl, "/api/v1/auth/registration-requests", {
+      token: schoolAdminAccessToken
+    });
+    assert.equal(schoolAdminPendingList.response.status, 200);
+    assert.equal(schoolAdminPendingList.json.data.requests.length, 1);
 
     const pendingDetails = await request(
       baseUrl,
       `/api/v1/auth/registration-requests/${registrationRequest.json.data.request.id}`,
-      { token: adminAccessToken }
+      { token: schoolAdminAccessToken }
     );
     assert.equal(pendingDetails.response.status, 200);
     assert.equal(pendingDetails.json.data.request.nationalId, nationalId);
@@ -227,7 +296,7 @@ test("authentication HTTP API supports registration, login, refresh, logout and 
     const approval = await request(
       baseUrl,
       `/api/v1/auth/registration-requests/${registrationRequest.json.data.request.id}/approve`,
-      { method: "POST", token: adminAccessToken, body: {} }
+      { method: "POST", token: schoolAdminAccessToken, body: {} }
     );
     assert.equal(approval.response.status, 200);
     assert.equal(approval.json.data.status, "approved");
@@ -297,12 +366,23 @@ test("authentication HTTP API supports registration, login, refresh, logout and 
       }
     });
     assert.equal(rejectedRequest.response.status, 202);
+    const unauthorizedDecision = await request(
+      baseUrl,
+      `/api/v1/auth/registration-requests/${rejectedRequest.json.data.request.id}/reject`,
+      {
+        method: "POST",
+        token: registration.json.data.accessToken,
+        body: { reason: "This ordinary member must not decide requests." }
+      }
+    );
+    assert.equal(unauthorizedDecision.response.status, 403);
+
     const rejection = await request(
       baseUrl,
       `/api/v1/auth/registration-requests/${rejectedRequest.json.data.request.id}/reject`,
       {
         method: "POST",
-        token: adminAccessToken,
+        token: schoolAdminAccessToken,
         body: { reason: "Integration test rejection" }
       }
     );
