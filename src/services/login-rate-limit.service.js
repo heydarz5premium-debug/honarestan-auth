@@ -163,6 +163,18 @@ async function incrementSubject(trx, subject, now) {
   );
 }
 
+export async function resetIdentifierRateLimit(identifierDigests, database) {
+  for (const candidate of identifierDigests) {
+    await database("login_rate_limits")
+      .where({
+        subject_type: "identifier",
+        subject_digest: candidate.digest,
+        key_version: candidate.version
+      })
+      .del();
+  }
+}
+
 export async function recordFailedLogin({ identifierDigest, ipAddress }, database) {
   const subjects = subjectsFor({ identifierDigest, ipAddress });
   const now = new Date();
