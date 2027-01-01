@@ -93,6 +93,7 @@ export async function startIdentityVerification(
     throw invalidChallengeError();
   }
   if (preflight.status !== "pending" ||
+      preflight.identity_verification_status === "verified" ||
       !preflight.mobile_encrypted || !preflight.mobile_encryption_key_version) {
     throw new AppError("Registration request is not eligible for identity verification.", {
       code: "REGISTRATION_VERIFICATION_NOT_AVAILABLE",
