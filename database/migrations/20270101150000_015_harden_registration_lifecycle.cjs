@@ -22,9 +22,11 @@ exports.down = async function (knex) {
       IF EXISTS (
         SELECT 1 FROM public.registration_requests
         WHERE status IN ('expired', 'cancelled')
+           OR admin_review_status <> 'pending'
+           OR identity_verification_status <> 'pending'
       ) THEN
         RAISE EXCEPTION
-          'Migration 015 rollback aborted: expired/cancelled requests were scrubbed and cannot be reconstructed safely.';
+          'Migration 015 rollback aborted: request lifecycle or verification decisions exist and cannot be safely downgraded.';
       END IF;
     END;
     $$;
