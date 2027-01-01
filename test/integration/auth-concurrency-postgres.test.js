@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { randomBytes, randomInt, createHash, createHmac } from "node:crypto";
+import { randomBytes, randomInt, randomUUID, createHash, createHmac } from "node:crypto";
 import { Client } from "pg";
 import knex from "knex";
 import knexConfig from "../../knexfile.cjs";
@@ -282,7 +282,7 @@ test("PostgreSQL refresh rotation and login throttling are safe across independe
 
     await databaseA("login_rate_limits").insert([
       {
-        id: randomBytes(16).toString("hex"),
+        id: randomUUID(),
         subject_type: "identifier",
         subject_digest: rotationIdentifierDigests[0].digest,
         key_version: 1,
@@ -292,7 +292,7 @@ test("PostgreSQL refresh rotation and login throttling are safe across independe
         updated_at: priorAttemptAt
       },
       {
-        id: randomBytes(16).toString("hex"),
+        id: randomUUID(),
         subject_type: "ip",
         subject_digest: priorIpDigest,
         key_version: 1,
@@ -389,20 +389,17 @@ test("PostgreSQL refresh rotation and login throttling are safe across independe
     );
 
     // A second IP bucket receives failures for many distinct identifiers.
-    // Its count must still be atomic and shared across those identities.
+    // Its count must remain atomic across both configured HMAC versions.
     const secondSharedIp = "203.0.113.78";
     const secondIpWrites = await Promise.allSettled(
       Array.from({ length: 36 }, (_, index) => {
-        const digest = {
-          version: 1,
-          digest: createIdentifierDigest(
-            "national_id",
-            makeValidNationalId(),
-            identifierHmacKey
-          )
-        };
+        const value = makeValidNationalId();
+        const digests = [
+          { version: 1, digest: createIdentifierDigest("national_id", value, identifierHmacKeyV1) },
+          { version: 2, digest: createIdentifierDigest("national_id", value, identifierHmacKeyV2) }
+        ];
         return recordFailedLogin(
-          { identifierDigest: digest, ipAddress: secondSharedIp },
+          { identifierDigest: digests[1], identifierDigests: digests, ipAddress: secondSharedIp },
           index % 2 === 0 ? databaseA : databaseB
         );
       })
@@ -413,19 +410,45 @@ test("PostgreSQL refresh rotation and login throttling are safe across independe
       "All concurrent IP counter increments for distinct identifiers must commit successfully."
     );
 
-    const secondIpDigest = createHmac("sha256", ipHmacKey)
-      .update("honarestan:login-rate-limit:ip:v1\0", "utf8")
-      .update(secondSharedIp, "utf8")
-      .digest();
-    const secondIpBucket = await databaseA("login_rate_limits")
-      .where({
-        subject_type: "ip",
-        subject_digest: secondIpDigest,
-        key_version: 1
-      })
-      .first();
-    assert.equal(secondIpBucket.attempt_count, 36);
-    assert.ok(secondIpBucket.blocked_until);
+    for (const [index, key] of [ipHmacKeyV1, ipHmacKeyV2].entries()) {
+      const secondIpDigest = createHmac("sha256", key)
+        .update("honarestan:login-rate-limit:ip:v1\0", "utf8")
+        .update(secondSharedIp, "utf8").digest();
+      const secondIpBucket = await databaseA("login_rate_limits")
+        .where({
+          subject_type: "ip",
+          subject_digest: secondIpDigest,
+          key_version: index + 1
+        }).first();
+      assert.equal(secondIpBucket.attempt_count, 36);
+      assert.ok(secondIpBucket.blocked_until);
+    }
+
+    // Verify that the trusted reverse proxy's X-Forwarded-For value becomes
+    // req.ip and therefore the actual IP rate-limit subject.
+    const forwardedClientIp = "198.51.100.40";
+    const forwardedFailure = await request(listeningA.baseUrl, "/api/v1/auth/login", {
+      method: "POST",
+      body: {
+        nationalId: makeValidNationalId(),
+        password: "Forwarded-IP-Test-Invalid-Password!"
+      },
+      forwardedFor: forwardedClientIp
+    });
+    assert.equal(forwardedFailure.response.status, 401);
+
+    for (const [index, key] of [ipHmacKeyV1, ipHmacKeyV2].entries()) {
+      const forwardedDigest = createHmac("sha256", key)
+        .update("honarestan:login-rate-limit:ip:v1\0", "utf8")
+        .update(forwardedClientIp, "utf8").digest();
+      const forwardedBucket = await databaseA("login_rate_limits")
+        .where({
+          subject_type: "ip",
+          subject_digest: forwardedDigest,
+          key_version: index + 1
+        }).first();
+      assert.equal(forwardedBucket.attempt_count, 1);
+    }
   } finally {
     await stopServer(serverA).catch(() => {});
     await stopServer(serverB).catch(() => {});
