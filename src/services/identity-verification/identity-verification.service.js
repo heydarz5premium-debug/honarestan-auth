@@ -145,6 +145,12 @@ export async function startIdentityVerification(
       return { expired: true };
     }
 
+    await trx("identity_verification_attempts")
+      .where({ registration_request_id: requestId })
+      .whereIn("status", ["initiated", "pending"])
+      .andWhere("expires_at", "<=", now)
+      .update({ status: "expired", finished_at: now, updated_at: now });
+
     const activeAttempt = await trx("identity_verification_attempts")
       .where({ registration_request_id: requestId })
       .whereIn("status", ["initiated", "pending"])
@@ -200,6 +206,7 @@ export async function startIdentityVerification(
       attemptId,
       idempotencyKey,
       expiresAt,
+      requestExpiresAt: request.expires_at,
       nationalId,
       mobile
     };
@@ -236,6 +243,7 @@ export async function startIdentityVerification(
         !(providerResult.expiresAt instanceof Date) ||
         Number.isNaN(providerResult.expiresAt.getTime()) ||
         providerResult.expiresAt <= new Date() ||
+        providerResult.expiresAt > new Date(prepared.requestExpiresAt) ||
         (providerResult.metadata !== undefined &&
           (!providerResult.metadata || typeof providerResult.metadata !== "object" ||
            Array.isArray(providerResult.metadata)))) {
