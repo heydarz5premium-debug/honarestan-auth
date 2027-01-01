@@ -822,6 +822,11 @@ test("authentication HTTP API supports registration, login, refresh, logout and 
     );
     assert.equal(concurrentIdentityCallback.response.status, 200);
     assert.equal(concurrentIdentityCallback.json.data.status, "identity_verified_pending_admin");
+    assert.equal(
+      await trx("users").count({ count: "*" }).first().then((row) => Number(row.count)),
+      3,
+      "Identity verification alone must not create an account before administrative approval."
+    );
 
     const concurrentApproval = await request(
       baseUrl,
