@@ -420,7 +420,9 @@ export async function listPendingRegistrationRequests({ actorUserId }, database 
   });
 }
 
-export async function getPendingRegistrationRequest({ actorUserId, requestId }, database = db) {
+export async function getPendingRegistrationRequest(
+  { actorUserId, requestId }, requestMeta = {}, database = db
+) {
   return database.transaction(async (trx) => {
     const request = await trx("registration_requests as rr")
       .join("schools as s", "s.id", "rr.school_id")
@@ -462,6 +464,8 @@ export async function getPendingRegistrationRequest({ actorUserId, requestId }, 
       eventType: "registration_request_viewed",
       actorUserId,
       schoolId: request.school_id,
+      ipAddress: requestMeta.ipAddress,
+      userAgent: requestMeta.userAgent,
       metadata: { registration_request_id: requestId }
     });
 
