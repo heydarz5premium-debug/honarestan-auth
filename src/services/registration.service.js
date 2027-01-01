@@ -332,50 +332,46 @@ export async function listPendingRegistrationRequests({ actorUserId }, database 
     const schoolIds = platformAdmin ? null : await reviewerSchoolIds(trx, actorUserId);
     if (!platformAdmin && schoolIds.length === 0) throw forbiddenError();
 
-    const query = trx("registration_requests as rr")
+    const requestQuery = trx("registration_requests as rr")
       .join("schools as s", "s.id", "rr.school_id")
-      .leftJoin("registration_request_roles as rrr", "rrr.request_id", "rr.id")
-      .leftJoin("roles as r", "r.id", "rrr.role_id")
       .select(
         "rr.id",
         "rr.school_id",
         "s.name as school_name",
         "rr.first_name",
         "rr.last_name",
-        "rr.created_at",
-        "r.id as role_id",
-        "r.code as role_code",
-        "r.name as role_name"
+        "rr.created_at"
       )
       .where("rr.status", "pending")
       .orderBy("rr.created_at", "asc")
       .limit(100);
 
-    if (schoolIds) query.whereIn("rr.school_id", schoolIds);
+    if (schoolIds) requestQuery.whereIn("rr.school_id", schoolIds);
 
-    const rows = await query;
-    const grouped = new Map();
-    for (const row of rows) {
-      let item = grouped.get(row.id);
-      if (!item) {
-        item = {
-          id: row.id,
-          schoolId: row.school_id,
-          schoolName: row.school_name,
-          firstName: row.first_name,
-          lastName: row.last_name,
-          createdAt: row.created_at,
-          roles: []
-        };
-        grouped.set(row.id, item);
-      }
-      if (row.role_id) item.roles.push({
-        id: row.role_id,
-        code: row.role_code,
-        name: row.role_name
-      });
+    const requests = await requestQuery;
+    if (requests.length === 0) return [];
+
+    const roleRows = await trx("registration_request_roles as rrr")
+      .join("roles as r", "r.id", "rrr.role_id")
+      .select("rrr.request_id", "r.id", "r.code", "r.name")
+      .whereIn("rrr.request_id", requests.map((request) => request.id));
+
+    const rolesByRequest = new Map();
+    for (const role of roleRows) {
+      const roles = rolesByRequest.get(role.request_id) || [];
+      roles.push({ id: role.id, code: role.code, name: role.name });
+      rolesByRequest.set(role.request_id, roles);
     }
-    return [...grouped.values()];
+
+    return requests.map((request) => ({
+      id: request.id,
+      schoolId: request.school_id,
+      schoolName: request.school_name,
+      firstName: request.first_name,
+      lastName: request.last_name,
+      createdAt: request.created_at,
+      roles: rolesByRequest.get(request.id) || []
+    }));
   });
 }
 
