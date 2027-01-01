@@ -20,6 +20,7 @@ export function createAuthenticate(database = db) {
       const row = await database("user_sessions as s")
         .join("users as u", "u.id", "s.user_id")
         .join("user_credentials as c", "c.user_id", "u.id")
+        .join("user_identifiers as ui", "ui.user_id", "u.id")
         .select(
           "s.id as session_id",
           "s.user_id",
@@ -30,7 +31,14 @@ export function createAuthenticate(database = db) {
           "u.status as user_status",
           "c.password_version"
         )
-        .where({ "s.id": claims.sid, "s.user_id": claims.sub })
+        .where({
+          "s.id": claims.sid,
+          "s.user_id": claims.sub,
+          "ui.identifier_type": "national_id",
+          "ui.is_primary": true,
+          "ui.is_verified": true,
+          "ui.status": "active"
+        })
         .first();
 
       const now = new Date();
