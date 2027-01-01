@@ -132,7 +132,8 @@ async function validateSchoolAndRoles(trx, schoolId, roleIds) {
       scope_type: "school",
       status: "active",
       is_assignable: true
-    });
+    })
+    .whereNotRaw("LOWER(code) = ?", [SCHOOL_ADMIN_ROLE]);
 
   if (roles.length !== uniqueRoleIds.length) {
     throw new AppError("One or more requested roles are unavailable.", {
@@ -443,11 +444,12 @@ export async function approveRegistrationRequest({ actorUserId, requestId }, req
 
     const requestedRoles = await trx("registration_request_roles as rrr")
       .join("roles as r", "r.id", "rrr.role_id")
-      .select("rrr.role_id", "r.status", "r.scope_type", "r.is_assignable")
+      .select("rrr.role_id", "r.code", "r.status", "r.scope_type", "r.is_assignable")
       .where("rrr.request_id", requestId);
 
     if (requestedRoles.length === 0 || requestedRoles.some((role) =>
-      role.status !== "active" || role.scope_type !== "school" || !role.is_assignable
+      role.status !== "active" || role.scope_type !== "school" || !role.is_assignable ||
+      String(role.code).toLowerCase() === SCHOOL_ADMIN_ROLE
     )) {
       throw new AppError("One or more requested roles are no longer assignable.", {
         code: "REGISTRATION_ROLES_UNAVAILABLE",
