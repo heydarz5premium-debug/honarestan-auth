@@ -315,6 +315,27 @@ test("authentication HTTP API supports registration, login, refresh, logout and 
     assert.equal(storedPendingRequest.verification_challenge_hash.length, 32);
     assert.equal(storedPendingRequest.mobile_encrypted.toString("utf8").includes("09123456789"), false);
 
+    const publicStatus = await request(
+      baseUrl,
+      `/api/v1/auth/registration-requests/${registrationRequest.json.data.request.id}/status`,
+      {
+        method: "POST",
+        body: { verificationKey: registrationRequest.json.data.verificationKey }
+      }
+    );
+    assert.equal(publicStatus.response.status, 200);
+    assert.equal(publicStatus.json.data.status, "pending");
+    assert.equal(publicStatus.json.data.adminReviewStatus, "pending");
+    assert.equal(publicStatus.json.data.identityVerificationStatus, "pending");
+    assert.equal(publicStatus.json.data.nationalId, undefined);
+
+    const invalidStatusKey = await request(
+      baseUrl,
+      `/api/v1/auth/registration-requests/${registrationRequest.json.data.request.id}/status`,
+      { method: "POST", body: { verificationKey: "invalid-verification-key" } }
+    );
+    assert.equal(invalidStatusKey.response.status, 422);
+
     const beforeApprovalLogin = await request(baseUrl, "/api/v1/auth/login", {
       method: "POST",
       body: { nationalId, password }
