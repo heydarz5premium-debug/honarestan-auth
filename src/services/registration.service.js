@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import db from "../config/database.js";
 import { AppError, IdentifierAlreadyExistsError } from "../errors/app-error.js";
 import { getIdentifierHmacKeyring } from "../config/identifier-hmac-keys.js";
@@ -260,6 +260,10 @@ export async function submitRegistrationRequest({
   validatePassword(password, normalizedId);
   const passwordHash = await hashPassword(password);
   const requestId = randomUUID();
+  const verificationKey = randomBytes(32).toString("base64url");
+  const verificationChallengeHash = createHash("sha256")
+    .update(verificationKey, "utf8")
+    .digest();
   const encrypted = encryptIdentifier({
     userId: requestId,
     identifierType: NATIONAL_ID_TYPE,
@@ -286,6 +290,7 @@ export async function submitRegistrationRequest({
         encryption_key_version: encrypted.encryptionKeyVersion,
         mobile_encrypted: encryptedMobile.encryptedValue,
         mobile_encryption_key_version: encryptedMobile.encryptionKeyVersion,
+        verification_challenge_hash: verificationChallengeHash,
         password_hash: passwordHash,
         first_name: firstName || null,
         last_name: lastName || null,
@@ -323,6 +328,7 @@ export async function submitRegistrationRequest({
           schoolId,
           createdAt: now
         },
+        verificationKey,
         message: "درخواست ثبت‌نام ثبت شد؛ تأیید مالکیت کد ملی و بررسی مدیر دو مرحله مستقل هستند."
       };
     });
@@ -467,6 +473,7 @@ async function expireRegistrationRequest(trx, request, now = new Date()) {
     password_hash: null,
     mobile_encrypted: null,
     mobile_encryption_key_version: null,
+    verification_challenge_hash: null,
     updated_at: now
   });
   await trx("registration_request_digests").where({ request_id: request.id }).del();
@@ -650,6 +657,7 @@ async function finalizeRegistrationRequestInTransaction(trx, request, requestMet
     password_hash: null,
     mobile_encrypted: null,
     mobile_encryption_key_version: null,
+    verification_challenge_hash: null,
     updated_at: now
   });
   await trx("registration_request_digests").where({ request_id: request.id }).del();
