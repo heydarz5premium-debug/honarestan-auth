@@ -158,15 +158,15 @@ BEGIN
         WHERE LOWER(code) = 'platform_super_admin'
           AND (scope_type <> 'platform' OR status <> 'active' OR is_system IS NOT TRUE OR is_assignable IS NOT FALSE)
     ) THEN
-        RAISE EXCEPTION 'platform_super_admin must have platform scope.';
+        RAISE EXCEPTION 'platform_super_admin must be an active, protected, non-assignable platform role.';
     END IF;
 
     IF EXISTS (
         SELECT 1 FROM public.roles
         WHERE LOWER(code) = 'school_admin'
-          AND (scope_type <> 'school' OR status <> 'active' OR is_system IS NOT TRUE)
+          AND (scope_type <> 'school' OR status <> 'active' OR is_system IS NOT TRUE OR is_assignable IS NOT FALSE)
     ) THEN
-        RAISE EXCEPTION 'school_admin must have school scope.';
+        RAISE EXCEPTION 'school_admin must be an active, protected, non-assignable school role.';
     END IF;
 END;
 $$;
