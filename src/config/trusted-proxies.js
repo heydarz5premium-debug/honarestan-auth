@@ -21,10 +21,11 @@ function isValidProxyEntry(value) {
  * Empty configuration means Express must trust no proxy headers.
  */
 export function parseTrustedProxyCidrs(raw) {
-  if (raw === undefined || raw === null || raw.trim() === "") return [];
+  if (raw === undefined || raw === null) return [];
   if (typeof raw !== "string") {
     throw new Error("TRUST_PROXY_CIDRS must be a comma-separated list of IP addresses or CIDRs.");
   }
+  if (raw.trim() === "") return [];
 
   const entries = raw.split(",").map((entry) => entry.trim());
   if (entries.some((entry) => entry.length === 0)) {
