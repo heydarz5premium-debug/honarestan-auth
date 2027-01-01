@@ -24,6 +24,7 @@ process.env.LOGIN_RATE_LIMIT_IP_HMAC_ACTIVE_KEY_VERSION = "1";
 process.env.REGISTRATION_RATE_LIMIT_HMAC_KEYS_JSON = JSON.stringify({
   "1": randomBytes(32).toString("base64")
 });
+process.env.REGISTRATION_RATE_LIMIT_MOBILE_MAX = "100";
 process.env.IDENTITY_VERIFICATION_PROVIDER = "mock";
 process.env.IDENTITY_VERIFICATION_MOCK_SECRET = randomBytes(48).toString("base64url");
 process.env.IDENTITY_VERIFICATION_EVENT_HMAC_KEYS_JSON = JSON.stringify({
@@ -297,6 +298,8 @@ test("authentication HTTP API supports registration, login, refresh, logout and 
     assert.equal(registrationRequest.response.status, 202);
     assert.equal(registrationRequest.response.headers.get("cache-control"), "no-store");
     assert.equal(registrationRequest.json.data.request.status, "pending");
+    assert.equal(registrationRequest.json.data.identityVerification.status, "pending");
+    assert.equal(typeof registrationRequest.json.data.verificationKey, "string");
     assert.equal(registrationRequest.json.data.accessToken, undefined);
     assert.equal(registrationRequest.json.data.refreshToken, undefined);
     assert.equal(await trx("users").count({ count: "*" }).first().then((row) => Number(row.count)), 2);
