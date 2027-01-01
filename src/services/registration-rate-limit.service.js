@@ -187,6 +187,16 @@ export async function consumeRegistrationRateLimit(
 
 export function assertRegistrationRateLimitConfiguration() {
   getKeyring();
+  readPositiveInteger("REGISTRATION_RATE_LIMIT_WINDOW_SECONDS", DEFAULT_WINDOW_SECONDS, 1, 86400);
+  readPositiveInteger("REGISTRATION_RATE_LIMIT_BLOCK_SECONDS", DEFAULT_BLOCK_SECONDS, 1, 604800);
+  for (const [type, fallback] of Object.entries(DEFAULT_LIMITS)) {
+    readPositiveInteger(
+      `REGISTRATION_RATE_LIMIT_${type.toUpperCase()}_MAX`,
+      fallback,
+      1,
+      100000
+    );
+  }
 }
 
 export function resetRegistrationRateLimitKeyCacheForTests() {
