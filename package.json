@@ -14,7 +14,7 @@
     "db:rollback": "knex --knexfile ./knexfile.cjs --env development migrate:rollback",
     "db:seed": "knex --knexfile ./knexfile.cjs --env development seed:run",
     "test": "node --test test/unit/identifier-encryption.test.js test/unit/identifier-hmac.test.js test/unit/access-token.test.js test/unit/auth-password-policy.test.js test/unit/password-hashing.test.js",
-    "test:integration": "node --test test/integration/identifier-hmac-postgres.test.js"
+    "test:integration": "node --test test/integration/*.test.js"
   },
   "dependencies": {
     "argon2": "^0.45.3",
