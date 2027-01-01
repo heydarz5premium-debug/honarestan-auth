@@ -19,7 +19,10 @@ function assertAuthenticationEnvironment() {
     throw new Error("ACCESS_TOKEN_SECRET must contain at least 32 random bytes.");
   }
   getIdentifierHmacKeyring();
-  getIdentifierEncryptionConfig();
+  const encryptionConfig = getIdentifierEncryptionConfig();
+  if (!encryptionConfig.keyring.get("mobile")?.has(encryptionConfig.activeVersion)) {
+    throw new Error("The active mobile AES-256-GCM key is missing from IDENTIFIER_ENCRYPTION_KEYS_JSON.");
+  }
   assertLoginRateLimitConfiguration();
   assertRegistrationRateLimitConfiguration();
   assertIdentityVerificationProviderConfiguration();
