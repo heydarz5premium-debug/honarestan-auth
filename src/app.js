@@ -12,6 +12,9 @@ export function createApp({ database = db } = {}) {
   const app = express();
 
   app.disable("x-powered-by");
+  // Trust forwarded client IP headers only from explicitly configured proxy
+  // addresses/CIDRs. With no allowlist, Express trusts no proxy headers.
+  app.set("trust proxy", env.trustedProxyCidrs.length ? [...env.trustedProxyCidrs] : false);
   app.use(helmet());
 
   const allowedOrigins = new Set(env.clientOrigins);
