@@ -32,7 +32,7 @@ process.env.IDENTITY_VERIFICATION_EVENT_HMAC_KEYS_JSON = JSON.stringify({
 });
 process.env.IDENTITY_VERIFICATION_EVENT_HMAC_ACTIVE_KEY_VERSION = "1";
 
-const [{ default: db }, { createApp }, { signAccessToken }, { encryptIdentifier }, { claimIdentifier }, { createIdentifierDigest }, { getIdentifierHmacKeyring }, { signMockIdentityCallback }] = await Promise.all([
+const [{ default: db }, { createApp }, { signAccessToken }, { encryptIdentifier }, { claimIdentifier }, { createIdentifierDigest }, { getIdentifierHmacKeyring }, { signMockIdentityCallback }, { consumeRegistrationRateLimit }] = await Promise.all([
   import("../../src/config/database.js"),
   import("../../src/app.js"),
   import("../../src/services/access-token.service.js"),
@@ -40,7 +40,8 @@ const [{ default: db }, { createApp }, { signAccessToken }, { encryptIdentifier 
   import("../../src/services/identifier-hmac.service.js"),
   import("../../src/services/identifier-digest.js"),
   import("../../src/config/identifier-hmac-keys.js"),
-  import("../../src/services/identity-verification/providers/mock.provider.js")
+  import("../../src/services/identity-verification/providers/mock.provider.js"),
+  import("../../src/services/registration-rate-limit.service.js")
 ]);
 
 function makeValidNationalId() {
@@ -116,6 +117,23 @@ test("authentication HTTP API supports registration, login, refresh, logout and 
       key_version: 1,
       key_state: "write_active"
     });
+
+    const rateLimitedNationalId = makeValidNationalId();
+    for (let attempt = 0; attempt < 5; attempt += 1) {
+      await consumeRegistrationRateLimit({
+        nationalId: rateLimitedNationalId,
+        mobile: "+989123456789",
+        ipAddress: "198.51.100.19"
+      }, trx);
+    }
+    await assert.rejects(
+      consumeRegistrationRateLimit({
+        nationalId: rateLimitedNationalId,
+        mobile: "+989123456789",
+        ipAddress: "198.51.100.19"
+      }, trx),
+      { code: "REGISTRATION_RATE_LIMITED" }
+    );
 
     const app = createApp({ database: trx });
     server = app.listen(0, "127.0.0.1");
