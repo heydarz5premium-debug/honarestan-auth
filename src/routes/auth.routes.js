@@ -84,6 +84,10 @@ function noStore(res) {
 
 export function createAuthRouter({ database = db } = {}) {
   const router = Router();
+  router.use((req, res, next) => {
+    noStore(res);
+    next();
+  });
   const authenticate = createAuthenticate(database);
 
   // Public registration only creates a pending request. It never creates a
