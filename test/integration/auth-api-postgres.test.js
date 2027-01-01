@@ -54,6 +54,7 @@ async function request(baseUrl, path, { method = "GET", body, token } = {}) {
 test("authentication HTTP API supports registration, login, refresh, logout and password change", async () => {
   let trx;
   let server;
+  let serverListening = false;
 
   try {
     const [{ database_name: databaseName }] = (await db.raw(
@@ -79,6 +80,7 @@ test("authentication HTTP API supports registration, login, refresh, logout and 
       server.once("listening", resolve);
       server.once("error", reject);
     });
+    serverListening = true;
     const baseUrl = `http://127.0.0.1:${server.address().port}`;
 
     const nationalId = makeValidNationalId();
@@ -264,15 +266,18 @@ test("authentication HTTP API supports registration, login, refresh, logout and 
       .count({ count: "*" }).first();
     assert.equal(Number(reuseEvents.count), 1);
   } finally {
-    if (server) {
-      await new Promise((resolve, reject) => {
-        server.close((error) => error ? reject(error) : resolve());
-      });
-    }
     try {
-      if (trx) await trx.rollback();
+      if (serverListening) {
+        await new Promise((resolve, reject) => {
+          server.close((error) => error ? reject(error) : resolve());
+        });
+      }
     } finally {
-      await db.destroy();
+      try {
+        if (trx) await trx.rollback();
+      } finally {
+        await db.destroy();
+      }
     }
   }
 });
