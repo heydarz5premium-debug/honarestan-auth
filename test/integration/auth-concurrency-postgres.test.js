@@ -140,9 +140,12 @@ test("PostgreSQL refresh rotation and login throttling are safe across independe
     databaseA = knex(isolatedKnexConfig);
     databaseB = knex(isolatedKnexConfig);
 
-    const [{ createApp }, { default: importedDefaultDatabase }] = await Promise.all([
+    const [{ createApp }, { default: importedDefaultDatabase }, { signAccessToken }, { encryptIdentifier }, { claimIdentifier }] = await Promise.all([
       import("../../src/app.js"),
-      import("../../src/config/database.js")
+      import("../../src/config/database.js"),
+      import("../../src/services/access-token.service.js"),
+      import("../../src/services/identifier-encryption.service.js"),
+      import("../../src/services/identifier-hmac.service.js")
     ]);
     defaultDatabase = importedDefaultDatabase;
     // createApp's module-level default app is unused in this test; all requests
@@ -175,15 +178,119 @@ test("PostgreSQL refresh rotation and login throttling are safe across independe
     serverA = listeningA.server;
     serverB = listeningB.server;
 
-    // Create the session through pool A, then race the exact same refresh
-    // token through two HTTP servers backed by distinct PostgreSQL pools.
+    // Seed a verified platform administrator, an active school and an
+    // assignable role, then submit and approve a registration request.
+    const adminUserId = randomUUID();
+    const adminNationalId = makeValidNationalId();
+    const adminRoleId = randomUUID();
+    const schoolRoleId = randomUUID();
+    const schoolId = randomUUID();
+    const adminSessionId = randomUUID();
+    const now = new Date();
+    const absoluteExpiry = new Date(now.getTime() + 30 * 24 * 60 * 60 * 1000);
+
+    await databaseA("users").insert({ id: adminUserId, status: "active" });
+    await databaseA("user_credentials").insert({
+      user_id: adminUserId,
+      password_hash: "integration-admin-placeholder-hash",
+      password_version: 1
+    });
+    const adminEncrypted = encryptIdentifier({
+      userId: adminUserId,
+      identifierType: "national_id",
+      value: adminNationalId
+    });
+    await claimIdentifier({
+      userId: adminUserId,
+      identifierType: "national_id",
+      value: adminNationalId,
+      encryptedValue: adminEncrypted.encryptedValue,
+      encryptionKeyVersion: adminEncrypted.encryptionKeyVersion,
+      isPrimary: true,
+      isVerified: true,
+      verifiedAt: now
+    }, databaseA);
+
+    await databaseA("roles").insert([
+      {
+        id: adminRoleId,
+        code: "platform_super_admin",
+        name: "Platform Super Admin",
+        scope_type: "platform",
+        is_system: true,
+        is_assignable: false,
+        status: "active"
+      },
+      {
+        id: schoolRoleId,
+        code: "integration_teacher",
+        name: "Integration Teacher",
+        scope_type: "school",
+        is_system: false,
+        is_assignable: true,
+        status: "active"
+      }
+    ]);
+    await databaseA("platform_user_roles").insert({
+      user_id: adminUserId,
+      role_id: adminRoleId,
+      scope_type: "platform",
+      assigned_by: adminUserId,
+      assignment_source: "admin",
+      status: "active"
+    });
+    await databaseA("schools").insert({
+      id: schoolId,
+      school_code: String(randomInt(10000000, 100000000)),
+      name: "Race Test Honarestan",
+      status: "active",
+      created_by: adminUserId,
+      approved_by: adminUserId,
+      approved_at: now
+    });
+    await databaseA("user_sessions").insert({
+      id: adminSessionId,
+      user_id: adminUserId,
+      credential_version: 1,
+      auth_method: "password",
+      device_type: "unknown",
+      created_at: now,
+      last_activity_at: now,
+      idle_expires_at: new Date(now.getTime() + 7 * 24 * 60 * 60 * 1000),
+      expires_at: absoluteExpiry
+    });
+    const adminAccessToken = signAccessToken({
+      userId: adminUserId,
+      sessionId: adminSessionId,
+      credentialVersion: 1
+    });
+
     const nationalId = makeValidNationalId();
-    const registration = await request(listeningA.baseUrl, "/api/v1/auth/register", {
+    const registrationRequest = await request(listeningA.baseUrl, "/api/v1/auth/register", {
+      method: "POST",
+      body: {
+        nationalId,
+        password: "Independent-Connection-2027!",
+        schoolId,
+        roleIds: [schoolRoleId]
+      }
+    });
+    assert.equal(registrationRequest.response.status, 202);
+    const approval = await request(
+      listeningA.baseUrl,
+      `/api/v1/auth/registration-requests/${registrationRequest.json.data.request.id}/approve`,
+      { method: "POST", token: adminAccessToken, body: {} }
+    );
+    assert.equal(approval.response.status, 200);
+
+    const registration = await request(listeningA.baseUrl, "/api/v1/auth/login", {
       method: "POST",
       body: { nationalId, password: "Independent-Connection-2027!" }
     });
-    assert.equal(registration.response.status, 201);
+    assert.equal(registration.response.status, 200);
 
+    // Race the exact same refresh token through two HTTP servers backed by
+    // distinct PostgreSQL pools.
     const originalRefreshToken = registration.json.data.refreshToken;
     const originalTokenHash = createHash("sha256").update(originalRefreshToken, "utf8").digest();
     const [refreshA, refreshB] = await Promise.all([
