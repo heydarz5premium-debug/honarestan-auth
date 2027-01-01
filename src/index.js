@@ -3,15 +3,25 @@ import "dotenv/config";
 import { env, assertDatabaseEnvironment } from "./config/env.js";
 import db from "./config/database.js";
 import app from "./app.js";
+import { getIdentifierHmacKeyring } from "./config/identifier-hmac-keys.js";
+import { getIdentifierEncryptionConfig } from "./config/identifier-encryption-keys.js";
 
 let server;
 let shuttingDown = false;
 let shutdownTimer;
 
+function assertAuthenticationEnvironment() {
+  if (typeof process.env.ACCESS_TOKEN_SECRET !== "string" ||
+      Buffer.byteLength(process.env.ACCESS_TOKEN_SECRET, "utf8") < 32) {
+    throw new Error("ACCESS_TOKEN_SECRET must contain at least 32 random bytes.");
+  }
+  getIdentifierHmacKeyring();
+  getIdentifierEncryptionConfig();
+}
+
 async function start() {
   assertDatabaseEnvironment();
-
-  // Fail fast: do not report the API as started if its required database is unavailable.
+  assertAuthenticationEnvironment();
   await db.raw("SELECT 1");
 
   server = app.listen(env.appPort, env.appHost, () => {
@@ -22,7 +32,6 @@ async function start() {
 async function shutdown(signal, exitCode = 0) {
   if (shuttingDown) return;
   shuttingDown = true;
-
   console.log(`${signal} received. Graceful shutdown started.`);
 
   shutdownTimer = setTimeout(() => {
@@ -36,7 +45,6 @@ async function shutdown(signal, exitCode = 0) {
         server.close((error) => error ? reject(error) : resolve());
       });
     }
-
     await db.destroy();
     clearTimeout(shutdownTimer);
     console.log("HTTP server and database pool closed.");
@@ -50,7 +58,6 @@ async function shutdown(signal, exitCode = 0) {
 
 process.on("SIGINT", () => void shutdown("SIGINT"));
 process.on("SIGTERM", () => void shutdown("SIGTERM"));
-
 process.on("unhandledRejection", (reason) => {
   console.error("Unhandled promise rejection:", reason);
   void shutdown("UNHANDLED_REJECTION", 1);
@@ -58,9 +65,6 @@ process.on("unhandledRejection", (reason) => {
 
 start().catch(async (error) => {
   console.error("Service startup failed:", error.message);
-  try {
-    await db.destroy();
-  } finally {
-    process.exit(1);
-  }
+  try { await db.destroy(); }
+  finally { process.exit(1); }
 });
