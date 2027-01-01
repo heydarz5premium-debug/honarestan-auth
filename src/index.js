@@ -6,6 +6,8 @@ import app from "./app.js";
 import { getIdentifierHmacKeyring } from "./config/identifier-hmac-keys.js";
 import { getIdentifierEncryptionConfig } from "./config/identifier-encryption-keys.js";
 import { assertLoginRateLimitConfiguration } from "./services/login-rate-limit.service.js";
+import { assertRegistrationRateLimitConfiguration } from "./services/registration-rate-limit.service.js";
+import { assertIdentityVerificationProviderConfiguration } from "./services/identity-verification/provider-registry.js";
 
 let server;
 let shuttingDown = false;
@@ -19,6 +21,8 @@ function assertAuthenticationEnvironment() {
   getIdentifierHmacKeyring();
   getIdentifierEncryptionConfig();
   assertLoginRateLimitConfiguration();
+  assertRegistrationRateLimitConfiguration();
+  assertIdentityVerificationProviderConfiguration();
 }
 
 async function start() {
