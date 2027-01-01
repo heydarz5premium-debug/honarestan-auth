@@ -96,9 +96,9 @@ function subjectsFor({ identifierDigest, identifierDigests = [], ipAddress }) {
     limit: IDENTIFIER_LIMIT
   }));
 
-  // Increment every configured non-retired IP key version during rotation.
-  // This preserves the older bucket's accumulated failures until its window
-  // expires, while also creating the bucket for the new active key.
+  // Increment every configured IP key version during rotation.
+  // This preserves older buckets' accumulated failures until their windows
+  // expire, while also creating the bucket for the new active key.
   return [...identifierSubjects, ...ipDigests(ipAddress)];
 }
 
