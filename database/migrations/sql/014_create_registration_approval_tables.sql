@@ -43,6 +43,8 @@ CREATE TABLE public.registration_requests (
             (
                 status = 'pending'
                 AND national_id_encrypted IS NOT NULL
+                AND octet_length(national_id_encrypted) > 0
+                AND encryption_key_version IS NOT NULL
                 AND encryption_key_version > 0
                 AND password_hash IS NOT NULL
                 AND NULLIF(BTRIM(password_hash), '') IS NOT NULL
@@ -60,6 +62,7 @@ CREATE TABLE public.registration_requests (
                 AND password_hash IS NULL
                 AND created_user_id IS NOT NULL
                 AND decided_by IS NOT NULL
+                AND decision_actor_type IS NOT NULL
                 AND decision_actor_type IN ('platform_admin', 'school_admin')
                 AND decided_at IS NOT NULL
                 AND rejection_reason IS NULL
