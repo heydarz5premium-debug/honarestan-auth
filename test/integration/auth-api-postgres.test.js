@@ -414,7 +414,7 @@ test("authentication HTTP API supports registration, login, refresh, logout and 
 
     const duplicate = await request(baseUrl, "/api/v1/auth/register", {
       method: "POST",
-      body: { nationalId, password, schoolId, roleIds: [schoolRoleId] }
+      body: { nationalId, mobile: "09123456789", password, schoolId, roleIds: [schoolRoleId] }
     });
     assert.equal(duplicate.response.status, 409);
     assert.equal(duplicate.json.code, "IDENTIFIER_ALREADY_EXISTS");
