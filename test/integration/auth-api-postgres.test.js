@@ -22,14 +22,15 @@ process.env.IDENTIFIER_ENCRYPTION_ACTIVE_KEY_VERSION = "1";
 process.env.LOGIN_RATE_LIMIT_IP_HMAC_KEYS_JSON = JSON.stringify({ "1": randomBytes(32).toString("base64") });
 process.env.LOGIN_RATE_LIMIT_IP_HMAC_ACTIVE_KEY_VERSION = "1";
 
-const [{ default: db }, { createApp }, { signAccessToken }, { encryptIdentifier }, { claimIdentifier }, { createIdentifierDigest }, { getIdentifierHmacKeyring }] = await Promise.all([
+const [{ default: db }, { createApp }, { signAccessToken }, { encryptIdentifier }, { claimIdentifier }, { createIdentifierDigest }, { getIdentifierHmacKeyring }, { completeRegistrationAfterIdentityVerification }] = await Promise.all([
   import("../../src/config/database.js"),
   import("../../src/app.js"),
   import("../../src/services/access-token.service.js"),
   import("../../src/services/identifier-encryption.service.js"),
   import("../../src/services/identifier-hmac.service.js"),
   import("../../src/services/identifier-digest.js"),
-  import("../../src/config/identifier-hmac-keys.js")
+  import("../../src/config/identifier-hmac-keys.js"),
+  import("../../src/services/registration.service.js")
 ]);
 
 function makeValidNationalId() {
@@ -318,6 +319,16 @@ test("authentication HTTP API supports registration, login, refresh, logout and 
     assert.equal(pendingDetails.json.data.request.nationalId, nationalId);
 
 
+
+    const approval = await request(
+      baseUrl,
+      `/api/v1/auth/registration-requests/${registrationRequest.json.data.request.id}/approve`,
+      { method: "POST", token: schoolAdminAccessToken, body: {} }
+    );
+    assert.equal(approval.response.status, 200);
+    assert.equal(approval.json.data.status, "pending_identity_verification");
+    assert.equal(await trx("users").count({ count: "*" }).first().then((row) => Number(row.count)), 2);
+
     const verificationAttemptId = randomUUID();
     const identityVerifiedAt = new Date();
     await trx("identity_verification_attempts").insert({
@@ -340,13 +351,10 @@ test("authentication HTTP API supports registration, login, refresh, logout and 
         identity_verification_attempt_id: verificationAttemptId
       });
 
-    const approval = await request(
-      baseUrl,
-      `/api/v1/auth/registration-requests/${registrationRequest.json.data.request.id}/approve`,
-      { method: "POST", token: schoolAdminAccessToken, body: {} }
-    );
-    assert.equal(approval.response.status, 200);
-    assert.equal(approval.json.data.status, "approved");
+    const completedRegistration = await completeRegistrationAfterIdentityVerification({
+      requestId: registrationRequest.json.data.request.id
+    }, {}, trx);
+    assert.equal(completedRegistration.status, "approved");
     assert.equal(await trx("registration_request_digests").where({
       request_id: registrationRequest.json.data.request.id
     }).count({ count: "*" }).first().then((row) => Number(row.count)), 0);
@@ -359,7 +367,7 @@ test("authentication HTTP API supports registration, login, refresh, logout and 
     assert.equal(await trx("user_sessions").count({ count: "*" }).first().then((row) => Number(row.count)), 2);
 
     const approvedMembership = await trx("school_memberships")
-      .where({ user_id: approval.json.data.userId, school_id: schoolId })
+      .where({ user_id: completedRegistration.userId, school_id: schoolId })
       .first();
     assert.ok(approvedMembership);
     assert.equal(approvedMembership.status, "active");
