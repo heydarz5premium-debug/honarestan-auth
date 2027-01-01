@@ -62,6 +62,13 @@ async function issueOneTimeToken() {
       bootstrap_token_consumed_at: null,
       updated_at: now
     });
+
+    await trx("security_events").insert({
+      event_type: "platform_bootstrap_token_issued",
+      severity: "critical",
+      metadata: { expires_at: expiresAt.toISOString(), bootstrap_method: "one_time_cli" },
+      user_agent: "platform-bootstrap-cli"
+    });
   });
 
   // This is the only time the plaintext bootstrap token is displayed.
