@@ -46,8 +46,31 @@ export function normalizeNationalId(input) {
   return value;
 }
 
+export function normalizeMobile(input) {
+  if (typeof input !== "string") {
+    throw new AppError("Mobile number must be a string.", {
+      code: "INVALID_IDENTIFIER",
+      statusCode: 422,
+      publicMessage: "شماره همراه واردشده معتبر نیست."
+    });
+  }
+
+  const compact = toAsciiDigits(input.trim()).replace(/[\\s()-]/g, "");
+  const digits = compact.replace(/^(?:\\+98|0098|98)/, "0");
+  if (!/^09\\d{9}$/.test(digits)) {
+    throw new AppError("Iranian mobile number format is invalid.", {
+      code: "INVALID_IDENTIFIER",
+      statusCode: 422,
+      publicMessage: "شماره همراه باید به‌صورت معتبر وارد شود."
+    });
+  }
+
+  return `+98${digits.slice(1)}`;
+}
+
 export function normalizeIdentifier(identifierType, input) {
   if (identifierType === "national_id") return normalizeNationalId(input);
+  if (identifierType === "mobile") return normalizeMobile(input);
 
   throw new AppError(`Unsupported identifier type: ${identifierType}.`, {
     code: "UNSUPPORTED_IDENTIFIER_TYPE",
