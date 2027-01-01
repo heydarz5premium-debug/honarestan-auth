@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { randomBytes, randomInt } from "node:crypto";
+import { randomBytes, randomInt, randomUUID } from "node:crypto";
 
 // Refuse to run against any database other than the dedicated migration test DB.
 if (process.env.NODE_ENV !== "test") {
@@ -21,9 +21,12 @@ process.env.IDENTIFIER_ENCRYPTION_ACTIVE_KEY_VERSION = "1";
 process.env.LOGIN_RATE_LIMIT_IP_HMAC_KEYS_JSON = JSON.stringify({ "1": randomBytes(32).toString("base64") });
 process.env.LOGIN_RATE_LIMIT_IP_HMAC_ACTIVE_KEY_VERSION = "1";
 
-const [{ default: db }, { createApp }] = await Promise.all([
+const [{ default: db }, { createApp }, { signAccessToken }, { encryptIdentifier }, { claimIdentifier }] = await Promise.all([
   import("../../src/config/database.js"),
-  import("../../src/app.js")
+  import("../../src/app.js"),
+  import("../../src/services/access-token.service.js"),
+  import("../../src/services/identifier-encryption.service.js"),
+  import("../../src/services/identifier-hmac.service.js")
 ]);
 
 function makeValidNationalId() {
@@ -89,19 +92,187 @@ test("authentication HTTP API supports registration, login, refresh, logout and 
     const password = "Test-Password-2027!";
     const newPassword = "New-Test-Password-2027#";
 
-    // Registration and basic authenticated profile access.
-    const registration = await request(baseUrl, "/api/v1/auth/register", {
-      method: "POST",
-      body: { nationalId, password, firstName: "Integration", lastName: "Tester" }
+    // Seed a verified platform administrator, an active school and one
+    // assignable school role inside this rollback-only transaction.
+    const adminUserId = randomUUID();
+    const adminNationalId = makeValidNationalId();
+    const adminRoleId = randomUUID();
+    const schoolRoleId = randomUUID();
+    const schoolId = randomUUID();
+    const adminSessionId = randomUUID();
+    const now = new Date();
+    const adminExpiry = new Date(now.getTime() + 30 * 24 * 60 * 60 * 1000);
+
+    await trx("users").insert({ id: adminUserId, status: "active" });
+    await trx("user_credentials").insert({
+      user_id: adminUserId,
+      password_hash: "integration-admin-placeholder-hash",
+      password_version: 1
     });
-    assert.equal(registration.response.status, 201);
-    assert.equal(registration.response.headers.get("cache-control"), "no-store");
-    assert.equal(registration.json.data.user.status, "active");
-    assert.equal(typeof registration.json.data.accessToken, "string");
-    assert.equal(typeof registration.json.data.refreshToken, "string");
+    const adminEncrypted = encryptIdentifier({
+      userId: adminUserId,
+      identifierType: "national_id",
+      value: adminNationalId
+    });
+    await claimIdentifier({
+      userId: adminUserId,
+      identifierType: "national_id",
+      value: adminNationalId,
+      encryptedValue: adminEncrypted.encryptedValue,
+      encryptionKeyVersion: adminEncrypted.encryptionKeyVersion,
+      isPrimary: true,
+      isVerified: true,
+      verifiedAt: now
+    }, trx);
+
+    await trx("roles").insert([
+      {
+        id: adminRoleId,
+        code: "platform_super_admin",
+        name: "Platform Super Admin",
+        scope_type: "platform",
+        is_system: true,
+        is_assignable: false,
+        status: "active"
+      },
+      {
+        id: schoolRoleId,
+        code: "integration_teacher",
+        name: "Integration Teacher",
+        scope_type: "school",
+        is_system: false,
+        is_assignable: true,
+        status: "active"
+      }
+    ]);
+    await trx("platform_user_roles").insert({
+      user_id: adminUserId,
+      role_id: adminRoleId,
+      scope_type: "platform",
+      assigned_by: adminUserId,
+      assignment_source: "admin",
+      status: "active"
+    });
+    await trx("schools").insert({
+      id: schoolId,
+      school_code: String(randomInt(10000000, 100000000)),
+      name: "Integration Honarestan",
+      status: "active",
+      created_by: adminUserId,
+      approved_by: adminUserId,
+      approved_at: now
+    });
+    await trx("user_sessions").insert({
+      id: adminSessionId,
+      user_id: adminUserId,
+      credential_version: 1,
+      auth_method: "password",
+      device_type: "unknown",
+      created_at: now,
+      last_activity_at: now,
+      idle_expires_at: new Date(now.getTime() + 7 * 24 * 60 * 60 * 1000),
+      expires_at: adminExpiry
+    });
+    const adminAccessToken = signAccessToken({
+      userId: adminUserId,
+      sessionId: adminSessionId,
+      credentialVersion: 1
+    });
+
+    // Registration creates only a pending request: no user, permanent
+    // identifier, session, access token or refresh token exists yet.
+    const registrationRequest = await request(baseUrl, "/api/v1/auth/register", {
+      method: "POST",
+      body: {
+        nationalId,
+        password,
+        firstName: "Integration",
+        lastName: "Tester",
+        schoolId,
+        roleIds: [schoolRoleId]
+      }
+    });
+    assert.equal(registrationRequest.response.status, 202);
+    assert.equal(registrationRequest.response.headers.get("cache-control"), "no-store");
+    assert.equal(registrationRequest.json.data.request.status, "pending");
+    assert.equal(registrationRequest.json.data.accessToken, undefined);
+    assert.equal(registrationRequest.json.data.refreshToken, undefined);
+    assert.equal(await trx("users").count({ count: "*" }).first().then((row) => Number(row.count)), 1);
+    assert.equal(await trx("user_sessions").count({ count: "*" }).first().then((row) => Number(row.count)), 1);
+    assert.equal(await trx("registration_request_digests").where({
+      request_id: registrationRequest.json.data.request.id
+    }).count({ count: "*" }).first().then((row) => Number(row.count)), 1);
+
+    const beforeApprovalLogin = await request(baseUrl, "/api/v1/auth/login", {
+      method: "POST",
+      body: { nationalId, password }
+    });
+    assert.equal(beforeApprovalLogin.response.status, 401);
+
+    const duplicatePending = await request(baseUrl, "/api/v1/auth/register", {
+      method: "POST",
+      body: { nationalId, password, schoolId, roleIds: [schoolRoleId] }
+    });
+    assert.equal(duplicatePending.response.status, 409);
 
     const unauthenticatedMe = await request(baseUrl, "/api/v1/auth/me");
     assert.equal(unauthenticatedMe.response.status, 401);
+
+    const pendingList = await request(baseUrl, "/api/v1/auth/registration-requests", {
+      token: adminAccessToken
+    });
+    assert.equal(pendingList.response.status, 200);
+    assert.equal(pendingList.json.data.requests.length, 1);
+
+    const pendingDetails = await request(
+      baseUrl,
+      `/api/v1/auth/registration-requests/${registrationRequest.json.data.request.id}`,
+      { token: adminAccessToken }
+    );
+    assert.equal(pendingDetails.response.status, 200);
+    assert.equal(pendingDetails.json.data.request.nationalId, nationalId);
+
+    const approval = await request(
+      baseUrl,
+      `/api/v1/auth/registration-requests/${registrationRequest.json.data.request.id}/approve`,
+      { method: "POST", token: adminAccessToken, body: {} }
+    );
+    assert.equal(approval.response.status, 200);
+    assert.equal(approval.json.data.status, "approved");
+    assert.equal(await trx("registration_request_digests").where({
+      request_id: registrationRequest.json.data.request.id
+    }).count({ count: "*" }).first().then((row) => Number(row.count)), 0);
+
+    const approvedRequest = await trx("registration_requests")
+      .where({ id: registrationRequest.json.data.request.id }).first();
+    assert.equal(approvedRequest.status, "approved");
+    assert.equal(approvedRequest.national_id_encrypted, null);
+    assert.equal(approvedRequest.password_hash, null);
+
+    const registrationLogin = await request(baseUrl, "/api/v1/auth/login", {
+      method: "POST",
+      body: { nationalId, password }
+    });
+    assert.equal(registrationLogin.response.status, 200);
+    const registration = {
+      json: {
+        data: {
+          user: {
+            id: registrationLogin.json.data.user.id,
+            status: registrationLogin.json.data.user.status
+          },
+          accessToken: registrationLogin.json.data.accessToken,
+          refreshToken: registrationLogin.json.data.refreshToken
+        }
+      }
+    };
+
+    const duplicate = await request(baseUrl, "/api/v1/auth/register", {
+      method: "POST",
+      body: { nationalId, password, schoolId, roleIds: [schoolRoleId] }
+    });
+    assert.equal(duplicate.response.status, 409);
+    assert.equal(duplicate.json.code, "IDENTIFIER_ALREADY_EXISTS");
 
     const profile = await request(baseUrl, "/api/v1/auth/me", {
       token: registration.json.data.accessToken
@@ -110,12 +281,33 @@ test("authentication HTTP API supports registration, login, refresh, logout and 
     assert.equal(profile.json.data.firstName, "Integration");
     assert.equal(profile.json.data.lastName, "Tester");
 
-    const duplicate = await request(baseUrl, "/api/v1/auth/register", {
+    // A rejected request is scrubbed and cannot be used to log in.
+    const rejectedNationalId = makeValidNationalId();
+    const rejectedRequest = await request(baseUrl, "/api/v1/auth/register", {
       method: "POST",
-      body: { nationalId, password }
+      body: {
+        nationalId: rejectedNationalId,
+        password,
+        schoolId,
+        roleIds: [schoolRoleId]
+      }
     });
-    assert.equal(duplicate.response.status, 409);
-    assert.equal(duplicate.json.code, "IDENTIFIER_ALREADY_EXISTS");
+    assert.equal(rejectedRequest.response.status, 202);
+    const rejection = await request(
+      baseUrl,
+      `/api/v1/auth/registration-requests/${rejectedRequest.json.data.request.id}/reject`,
+      {
+        method: "POST",
+        token: adminAccessToken,
+        body: { reason: "Integration test rejection" }
+      }
+    );
+    assert.equal(rejection.response.status, 200);
+    const rejectedLogin = await request(baseUrl, "/api/v1/auth/login", {
+      method: "POST",
+      body: { nationalId: rejectedNationalId, password }
+    });
+    assert.equal(rejectedLogin.response.status, 401);
 
     // Invalid credentials must not create a session.
     const badLogin = await request(baseUrl, "/api/v1/auth/login", {
@@ -347,13 +539,31 @@ test("authentication HTTP API supports registration, login, refresh, logout and 
 
     // Two overlapping HTTP refresh calls with the same token have one winner.
     // The second presentation is treated as replay and revokes that session.
+    // Clear the test IP throttle before creating the next approved test account.
+    await trx("login_rate_limits").del();
     const concurrentNationalId = makeValidNationalId();
     const concurrentRegistration = await request(baseUrl, "/api/v1/auth/register", {
       method: "POST",
+      body: {
+        nationalId: concurrentNationalId,
+        password: "Concurrent-Test-2027!",
+        schoolId,
+        roleIds: [schoolRoleId]
+      }
+    });
+    assert.equal(concurrentRegistration.response.status, 202);
+    const concurrentApproval = await request(
+      baseUrl,
+      `/api/v1/auth/registration-requests/${concurrentRegistration.json.data.request.id}/approve`,
+      { method: "POST", token: adminAccessToken, body: {} }
+    );
+    assert.equal(concurrentApproval.response.status, 200);
+    const concurrentLogin = await request(baseUrl, "/api/v1/auth/login", {
+      method: "POST",
       body: { nationalId: concurrentNationalId, password: "Concurrent-Test-2027!" }
     });
-    assert.equal(concurrentRegistration.response.status, 201);
-    const concurrentRefreshBody = { refreshToken: concurrentRegistration.json.data.refreshToken };
+    assert.equal(concurrentLogin.response.status, 200);
+    const concurrentRefreshBody = { refreshToken: concurrentLogin.json.data.refreshToken };
     const concurrentResults = await Promise.all([
       request(baseUrl, "/api/v1/auth/refresh", { method: "POST", body: concurrentRefreshBody }),
       request(baseUrl, "/api/v1/auth/refresh", { method: "POST", body: concurrentRefreshBody })
