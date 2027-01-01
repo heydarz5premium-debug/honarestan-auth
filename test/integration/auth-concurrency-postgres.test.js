@@ -241,7 +241,7 @@ test("PostgreSQL refresh rotation and login throttling are safe across independe
 
     // Contend on the same identifier and IP buckets from two independent
     // pools. Every committed increment must be represented exactly once.
-    const { recordFailedLogin, isLoginRateLimited } =
+    const { recordFailedLogin, isLoginRateLimited, resetIdentifierRateLimit } =
       await import("../../src/services/login-rate-limit.service.js");
     const { createIdentifierDigest } =
       await import("../../src/services/identifier-digest.js");
@@ -340,6 +340,16 @@ test("PostgreSQL refresh rotation and login throttling are safe across independe
       identifierDigests: rotationIdentifierDigests,
       ipAddress: rotationIp
     }, databaseA), true);
+    await resetIdentifierRateLimit(rotationIdentifierDigests, databaseA);
+    assert.equal(
+      await databaseA("login_rate_limits")
+        .where({ subject_type: "identifier" })
+        .whereIn("key_version", [1, 2])
+        .count({ count: "*" }).first()
+        .then((row) => Number(row.count)),
+      0,
+      "Successful-login reset must clear identifier buckets for every retained key version."
+    );
 
     const identifierAndIpWrites = await Promise.allSettled(
       Array.from({ length: 48 }, (_, index) =>
