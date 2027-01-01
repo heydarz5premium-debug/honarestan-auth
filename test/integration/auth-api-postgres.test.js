@@ -21,8 +21,14 @@ process.env.IDENTIFIER_ENCRYPTION_KEYS_JSON = JSON.stringify({
 process.env.IDENTIFIER_ENCRYPTION_ACTIVE_KEY_VERSION = "1";
 process.env.LOGIN_RATE_LIMIT_IP_HMAC_KEYS_JSON = JSON.stringify({ "1": randomBytes(32).toString("base64") });
 process.env.LOGIN_RATE_LIMIT_IP_HMAC_ACTIVE_KEY_VERSION = "1";
+process.env.IDENTITY_VERIFICATION_PROVIDER = "mock";
+process.env.IDENTITY_VERIFICATION_MOCK_SECRET = randomBytes(48).toString("base64url");
+process.env.IDENTITY_VERIFICATION_EVENT_HMAC_KEYS_JSON = JSON.stringify({
+  "1": randomBytes(32).toString("base64")
+});
+process.env.IDENTITY_VERIFICATION_EVENT_HMAC_ACTIVE_KEY_VERSION = "1";
 
-const [{ default: db }, { createApp }, { signAccessToken }, { encryptIdentifier }, { claimIdentifier }, { createIdentifierDigest }, { getIdentifierHmacKeyring }, { completeRegistrationAfterIdentityVerification }] = await Promise.all([
+const [{ default: db }, { createApp }, { signAccessToken }, { encryptIdentifier }, { claimIdentifier }, { createIdentifierDigest }, { getIdentifierHmacKeyring }, { signMockIdentityCallback }] = await Promise.all([
   import("../../src/config/database.js"),
   import("../../src/app.js"),
   import("../../src/services/access-token.service.js"),
@@ -30,7 +36,7 @@ const [{ default: db }, { createApp }, { signAccessToken }, { encryptIdentifier 
   import("../../src/services/identifier-hmac.service.js"),
   import("../../src/services/identifier-digest.js"),
   import("../../src/config/identifier-hmac-keys.js"),
-  import("../../src/services/registration.service.js")
+  import("../../src/services/identity-verification/providers/mock.provider.js")
 ]);
 
 function makeValidNationalId() {
@@ -45,6 +51,30 @@ function makeValidNationalId() {
     const candidate = firstNine + String(checkDigit);
     if (new Set(candidate).size > 1) return candidate;
   }
+}
+
+
+async function completeMockIdentityVerification(baseUrl, database, requestId) {
+  const attempt = await database("identity_verification_attempts")
+    .where({ registration_request_id: requestId, status: "pending" })
+    .first();
+  assert.ok(attempt, "Expected an active mock identity verification attempt.");
+
+  const rawBody = Buffer.from(JSON.stringify({
+    eventId: randomUUID(),
+    reference: attempt.provider_reference,
+    outcome: "verified"
+  }), "utf8");
+  const signature = signMockIdentityCallback(rawBody);
+  const response = await fetch(`${baseUrl}/api/v1/auth/identity-verification/callback`, {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      "x-provider-signature": signature
+    },
+    body: rawBody
+  });
+  return { response, json: await response.json() };
 }
 
 async function request(baseUrl, path, { method = "GET", body, token } = {}) {
@@ -329,32 +359,12 @@ test("authentication HTTP API supports registration, login, refresh, logout and 
     assert.equal(approval.json.data.status, "pending_identity_verification");
     assert.equal(await trx("users").count({ count: "*" }).first().then((row) => Number(row.count)), 2);
 
-    const verificationAttemptId = randomUUID();
-    const identityVerifiedAt = new Date();
-    await trx("identity_verification_attempts").insert({
-      id: verificationAttemptId,
-      registration_request_id: registrationRequest.json.data.request.id,
-      provider_code: "integration_mock",
-      provider_reference: randomUUID(),
-      idempotency_key: randomUUID(),
-      attempt_number: 1,
-      status: "verified",
-      expires_at: new Date(identityVerifiedAt.getTime() + 10 * 60 * 1000),
-      verified_at: identityVerifiedAt,
-      finished_at: identityVerifiedAt
-    });
-    await trx("registration_requests")
-      .where({ id: registrationRequest.json.data.request.id })
-      .update({
-        identity_verification_status: "verified",
-        identity_verified_at: identityVerifiedAt,
-        identity_verification_attempt_id: verificationAttemptId
-      });
-
-    const completedRegistration = await completeRegistrationAfterIdentityVerification({
-      requestId: registrationRequest.json.data.request.id
-    }, {}, trx);
-    assert.equal(completedRegistration.status, "approved");
+    const identityCallback = await completeMockIdentityVerification(
+      baseUrl, trx, registrationRequest.json.data.request.id
+    );
+    assert.equal(identityCallback.response.status, 200);
+    assert.equal(identityCallback.json.data.status, "approved");
+    const completedRegistration = identityCallback.json.data;
     assert.equal(await trx("registration_request_digests").where({
       request_id: registrationRequest.json.data.request.id
     }).count({ count: "*" }).first().then((row) => Number(row.count)), 0);
@@ -794,27 +804,11 @@ test("authentication HTTP API supports registration, login, refresh, logout and 
     });
     assert.equal(concurrentRegistration.response.status, 202);
 
-    const concurrentAttemptId = randomUUID();
-    const concurrentVerifiedAt = new Date();
-    await trx("identity_verification_attempts").insert({
-      id: concurrentAttemptId,
-      registration_request_id: concurrentRegistration.json.data.request.id,
-      provider_code: "integration_mock",
-      provider_reference: randomUUID(),
-      idempotency_key: randomUUID(),
-      attempt_number: 1,
-      status: "verified",
-      expires_at: new Date(concurrentVerifiedAt.getTime() + 10 * 60 * 1000),
-      verified_at: concurrentVerifiedAt,
-      finished_at: concurrentVerifiedAt
-    });
-    await trx("registration_requests")
-      .where({ id: concurrentRegistration.json.data.request.id })
-      .update({
-        identity_verification_status: "verified",
-        identity_verified_at: concurrentVerifiedAt,
-        identity_verification_attempt_id: concurrentAttemptId
-      });
+    const concurrentIdentityCallback = await completeMockIdentityVerification(
+      baseUrl, trx, concurrentRegistration.json.data.request.id
+    );
+    assert.equal(concurrentIdentityCallback.response.status, 200);
+    assert.equal(concurrentIdentityCallback.json.data.status, "identity_verified_pending_admin");
 
     const concurrentApproval = await request(
       baseUrl,
