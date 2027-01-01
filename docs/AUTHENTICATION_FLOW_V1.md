@@ -30,7 +30,7 @@ Set these values in the local `.env` file or a proper secret manager. Never comm
 
 The HMAC and encryption key material must be independent. Keep old key versions available while stored data still depends on them. The database registry in `user_identifier_hmac_keys` must contain exactly one `write_active` key for `national_id`; all non-retired versions must have corresponding secret material in the environment.
 
-The application startup now fails closed if the access-token secret or identifier keyrings are absent or malformed.
+The application startup now fails closed if the access-token secret, identifier keyrings, or IP rate-limit HMAC keyring are absent or malformed.
 
 ## Password and token policy
 
