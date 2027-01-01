@@ -249,6 +249,18 @@ test("authentication HTTP API supports registration, login, refresh, logout and 
     assert.equal(approvedRequest.national_id_encrypted, null);
     assert.equal(approvedRequest.password_hash, null);
 
+    const approvedMembership = await trx("school_memberships")
+      .where({ user_id: approval.json.data.userId, school_id: schoolId })
+      .first();
+    assert.ok(approvedMembership);
+    assert.equal(approvedMembership.status, "active");
+    assert.equal(approvedMembership.approved_by, adminUserId);
+    const assignedRegistrationRole = await trx("membership_roles")
+      .where({ membership_id: approvedMembership.id, role_id: schoolRoleId })
+      .first();
+    assert.ok(assignedRegistrationRole);
+    assert.equal(assignedRegistrationRole.status, "active");
+
     const registrationLogin = await request(baseUrl, "/api/v1/auth/login", {
       method: "POST",
       body: { nationalId, password }
