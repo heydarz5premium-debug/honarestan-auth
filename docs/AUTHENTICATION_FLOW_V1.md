@@ -31,7 +31,7 @@ Set these values in the local `.env` file or a proper secret manager. Never comm
 
 The HMAC and encryption key material must be independent. Keep old key versions available while stored data still depends on them. The database registry in `user_identifier_hmac_keys` must contain exactly one `write_active` key for `national_id`; all non-retired versions must have corresponding secret material in the environment.
 
-The application startup now fails closed if the access-token secret, identifier keyrings, or IP rate-limit HMAC keyring are absent or malformed.
+The application startup now fails closed if the access-token secret, identifier keyrings, or IP rate-limit HMAC keyring are absent or malformed. Invalid `TRUST_PROXY_CIDRS` entries also prevent startup rather than silently enabling unsafe proxy trust.
 
 ## Password and token policy
 
@@ -56,7 +56,7 @@ The registration endpoint creates a platform user and a profile, stores the nati
 3. Run `npm test`.
 4. Run the PostgreSQL integration suite only with `NODE_ENV=test` and `DB_NAME=honarestan_auth_migration_test`.
 
-The HTTP/API test uses a rollback-only transaction. The dedicated multi-connection race test creates a disposable clone of the migration test database using PostgreSQL `CREATE DATABASE ... TEMPLATE`, connects to that clone through two independent Knex pools, and drops the clone in its cleanup path. It tests refresh-token contention/replay and atomic identifier/IP counter increments without leaving fixtures in the template database. The PostgreSQL role therefore needs permission to create and drop databases, and the template test database must have no active connections when the suite starts. If either precondition is not met, the race test fails before modifying the template database.
+The HTTP/API test uses a rollback-only transaction. The dedicated multi-connection race test creates a disposable clone of the migration test database using PostgreSQL `CREATE DATABASE ... TEMPLATE`, connects to that clone through two independent Knex pools, and drops the clone in its cleanup path. It tests refresh-token contention/replay, atomic identifier/IP counter increments across HMAC key rotation, successful-login clearing across retained identifier-key versions, and forwarded client-IP handling through an explicitly trusted proxy without leaving fixtures in the template database. The PostgreSQL role therefore needs permission to create and drop databases, and the template test database must have no active connections when the suite starts. If either precondition is not met, the race test fails before modifying the template database.
 
 Never point integration tests at the primary database. The suite explicitly refuses to run unless `NODE_ENV=test` and `DB_NAME=honarestan_auth_migration_test`. No migration is needed for this branch; it relies on the already-approved schema through migration 013.
 
