@@ -110,6 +110,7 @@ test("PostgreSQL refresh rotation and login throttling are safe across independe
     const identifierHmacKeyV1 = randomBytes(32);
     const identifierHmacKeyV2 = randomBytes(32);
     const identifierEncryptionKey = randomBytes(32);
+    const mobileEncryptionKey = randomBytes(32);
     const ipHmacKeyV1 = randomBytes(32);
     const ipHmacKeyV2 = randomBytes(32);
     process.env.IDENTIFIER_HMAC_KEYS_JSON = JSON.stringify({
@@ -119,7 +120,8 @@ test("PostgreSQL refresh rotation and login throttling are safe across independe
       }
     });
     process.env.IDENTIFIER_ENCRYPTION_KEYS_JSON = JSON.stringify({
-      national_id: { "1": identifierEncryptionKey.toString("base64") }
+      national_id: { "1": identifierEncryptionKey.toString("base64") },
+      mobile: { "1": mobileEncryptionKey.toString("base64") }
     });
     process.env.IDENTIFIER_ENCRYPTION_ACTIVE_KEY_VERSION = "1";
     process.env.LOGIN_RATE_LIMIT_IP_HMAC_KEYS_JSON = JSON.stringify({
@@ -127,6 +129,16 @@ test("PostgreSQL refresh rotation and login throttling are safe across independe
       "2": ipHmacKeyV2.toString("base64")
     });
     process.env.LOGIN_RATE_LIMIT_IP_HMAC_ACTIVE_KEY_VERSION = "2";
+    process.env.REGISTRATION_RATE_LIMIT_HMAC_KEYS_JSON = JSON.stringify({
+      "1": randomBytes(32).toString("base64")
+    });
+    process.env.REGISTRATION_RATE_LIMIT_MOBILE_MAX = "100";
+    process.env.IDENTITY_VERIFICATION_PROVIDER = "mock";
+    process.env.IDENTITY_VERIFICATION_MOCK_SECRET = randomBytes(48).toString("base64url");
+    process.env.IDENTITY_VERIFICATION_EVENT_HMAC_KEYS_JSON = JSON.stringify({
+      "1": randomBytes(32).toString("base64")
+    });
+    process.env.IDENTITY_VERIFICATION_EVENT_HMAC_ACTIVE_KEY_VERSION = "1";
     process.env.TRUST_PROXY_CIDRS = "127.0.0.1/32";
 
     const isolatedKnexConfig = {
@@ -140,12 +152,13 @@ test("PostgreSQL refresh rotation and login throttling are safe across independe
     databaseA = knex(isolatedKnexConfig);
     databaseB = knex(isolatedKnexConfig);
 
-    const [{ createApp }, { default: importedDefaultDatabase }, { signAccessToken }, { encryptIdentifier }, { claimIdentifier }] = await Promise.all([
+    const [{ createApp }, { default: importedDefaultDatabase }, { signAccessToken }, { encryptIdentifier }, { claimIdentifier }, { signMockIdentityCallback }] = await Promise.all([
       import("../../src/app.js"),
       import("../../src/config/database.js"),
       import("../../src/services/access-token.service.js"),
       import("../../src/services/identifier-encryption.service.js"),
-      import("../../src/services/identifier-hmac.service.js")
+      import("../../src/services/identifier-hmac.service.js"),
+      import("../../src/services/identity-verification/providers/mock.provider.js")
     ]);
     defaultDatabase = importedDefaultDatabase;
     // createApp's module-level default app is unused in this test; all requests
@@ -262,6 +275,7 @@ test("PostgreSQL refresh rotation and login throttling are safe across independe
       method: "POST",
       body: {
         nationalId,
+        mobile: "09123456789",
         password: "Independent-Connection-2027!",
         schoolId,
         roleIds: [schoolRoleId]
@@ -285,6 +299,36 @@ test("PostgreSQL refresh rotation and login throttling are safe across independe
       [200, 409],
       "Only the first concurrent administrator decision may approve the registration request."
     );
+    const successfulApproval = approvalA.response.status === 200 ? approvalA : approvalB;
+    assert.equal(successfulApproval.json.data.status, "pending_identity_verification");
+
+    const verificationAttempt = await databaseA("identity_verification_attempts")
+      .where({
+        registration_request_id: registrationRequest.json.data.request.id,
+        status: "pending"
+      })
+      .first();
+    assert.ok(verificationAttempt);
+    const callbackRawBody = Buffer.from(JSON.stringify({
+      eventId: randomUUID(),
+      reference: verificationAttempt.provider_reference,
+      outcome: "verified"
+    }), "utf8");
+    const callbackSignature = signMockIdentityCallback(callbackRawBody);
+    const callbackResponse = await fetch(
+      `${listeningA.baseUrl}/api/v1/auth/identity-verification/callback`,
+      {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "x-provider-signature": callbackSignature
+        },
+        body: callbackRawBody
+      }
+    );
+    const callbackJson = await callbackResponse.json();
+    assert.equal(callbackResponse.status, 200);
+    assert.equal(callbackJson.data.status, "approved");
 
     const registration = await request(listeningA.baseUrl, "/api/v1/auth/login", {
       method: "POST",
