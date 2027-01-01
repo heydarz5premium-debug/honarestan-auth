@@ -61,6 +61,10 @@ export function validatePassword(password, identifierValue) {
   }
 }
 
+export async function hashPassword(password) {
+  return argon2.hash(password, PASSWORD_OPTIONS);
+}
+
 function tokenHash(token) {
   return createHash("sha256").update(token, "utf8").digest();
 }
