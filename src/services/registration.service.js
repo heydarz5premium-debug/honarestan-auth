@@ -889,12 +889,22 @@ export async function expireDueRegistrationRequests(database = db, batchSize = 1
       await expireRegistrationRequest(trx, request, now);
     }
 
+    const expiredAttempts = await trx("identity_verification_attempts")
+      .whereIn("status", ["initiated", "pending"])
+      .andWhere("expires_at", "<=", now)
+      .update({
+        status: "expired",
+        finished_at: now,
+        updated_at: now
+      });
+
     const deletedBuckets = await trx("registration_rate_limit_buckets")
       .where("expires_at", "<=", now)
       .del();
 
     return {
       expiredRequests: dueRequests.length,
+      expiredVerificationAttempts: Number(expiredAttempts),
       deletedRateLimitBuckets: Number(deletedBuckets)
     };
   });
