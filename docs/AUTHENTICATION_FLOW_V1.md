@@ -58,7 +58,7 @@ Do not point integration tests at the primary database. No migration is needed f
 
 ## Current limitations before production
 
-- Rate-limit state is shared through PostgreSQL, not an in-memory cache. Operational cleanup of expired `login_rate_limits` rows should be scheduled; the table can otherwise grow over time.
+- Rate-limit state is shared through PostgreSQL, not an in-memory cache. Counter increments use atomic upserts, so concurrent failures are not lost; requests that passed the initial check before the threshold was reached may still finish. Operational cleanup of expired `login_rate_limits` rows should be scheduled; the table can otherwise grow over time.
 - No OTP, email/phone verification, account recovery, administrator-created account flow, or membership-request workflow is included here.
 - The API should only be exposed over HTTPS in deployment.
 - The current refresh-token endpoint accepts the refresh token in a JSON body; clients must keep it in secure platform storage and never log it.
