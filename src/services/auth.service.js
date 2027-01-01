@@ -1,10 +1,10 @@
 import { randomBytes, randomUUID, createHash } from "node:crypto";
 import argon2 from "argon2";
 import db from "../config/database.js";
-import { AppError, IdentifierAlreadyExistsError } from "../errors/app-error.js";
+import { AppError } from "../errors/app-error.js";
 import { normalizeIdentifier } from "./identifier-normalization.js";
-import { encryptIdentifier, decryptIdentifier } from "./identifier-encryption.service.js";
-import { claimIdentifier, findIdentifierByValue } from "./identifier-hmac.service.js";
+import { decryptIdentifier } from "./identifier-encryption.service.js";
+import { findIdentifierByValue } from "./identifier-hmac.service.js";
 import { getIdentifierHmacKeyring } from "../config/identifier-hmac-keys.js";
 import { createIdentifierDigest } from "./identifier-digest.js";
 import { signAccessToken } from "./access-token.service.js";
