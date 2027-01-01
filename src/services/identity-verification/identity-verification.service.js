@@ -250,7 +250,7 @@ export async function startIdentityVerification(
       throw new Error("Identity provider returned an invalid initiation response.");
     }
 
-    await database("identity_verification_attempts")
+    const updatedAttempts = await database("identity_verification_attempts")
       .where({ id: prepared.attemptId, status: "initiated" })
       .update({
         provider_reference: providerResult.providerReference,
@@ -259,6 +259,14 @@ export async function startIdentityVerification(
         metadata: providerResult.metadata || {},
         updated_at: new Date()
       });
+
+    if (Number(updatedAttempts) !== 1) {
+      throw new AppError("Identity verification attempt is no longer active.", {
+        code: "IDENTITY_ATTEMPT_NOT_ACTIVE",
+        statusCode: 409,
+        publicMessage: "مهلت این تلاش تأیید هویت به پایان رسیده است."
+      });
+    }
 
     return {
       attemptId: prepared.attemptId,
