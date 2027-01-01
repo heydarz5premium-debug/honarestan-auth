@@ -906,3 +906,50 @@ export async function expireDueRegistrationRequests(database = db, batchSize = 1
     };
   });
 }
+
+
+export async function getRegistrationRequestStatus(
+  { requestId, verificationKey }, requestMeta = {}, database = db
+) {
+  if (typeof verificationKey !== "string" ||
+      !/^[A-Za-z0-9_-]{40,60}$/.test(verificationKey)) {
+    throw new AppError("Registration verification capability is invalid.", {
+      code: "REGISTRATION_VERIFICATION_KEY_INVALID",
+      statusCode: 403,
+      publicMessage: "کلید پیگیری درخواست معتبر نیست."
+    });
+  }
+
+  await consumeRegistrationRateLimit({
+    ipAddress: requestMeta.ipAddress
+  }, database);
+
+  const request = await database("registration_requests")
+    .select(
+      "status",
+      "admin_review_status",
+      "identity_verification_status",
+      "expires_at",
+      "verification_challenge_hash"
+    )
+    .where({ id: requestId })
+    .first();
+
+  const suppliedHash = createHash("sha256").update(verificationKey, "utf8").digest();
+  if (!request || !request.verification_challenge_hash ||
+      request.verification_challenge_hash.length !== suppliedHash.length ||
+      !timingSafeEqual(request.verification_challenge_hash, suppliedHash)) {
+    throw new AppError("Registration verification capability is invalid.", {
+      code: "REGISTRATION_VERIFICATION_KEY_INVALID",
+      statusCode: 403,
+      publicMessage: "کلید پیگیری درخواست معتبر نیست."
+    });
+  }
+
+  return {
+    status: request.status,
+    adminReviewStatus: request.admin_review_status,
+    identityVerificationStatus: request.identity_verification_status,
+    expiresAt: request.expires_at
+  };
+}
