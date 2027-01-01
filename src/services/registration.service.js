@@ -679,7 +679,6 @@ async function finalizeRegistrationRequestInTransaction(trx, request, requestMet
     password_hash: null,
     mobile_encrypted: null,
     mobile_encryption_key_version: null,
-    verification_challenge_hash: null,
     updated_at: now
   });
   await trx("registration_request_digests").where({ request_id: request.id }).del();
