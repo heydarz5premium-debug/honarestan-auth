@@ -147,6 +147,13 @@ test("authentication HTTP API supports registration, login, refresh, logout and 
     assert.equal(login.response.status, 200);
     assert.equal(login.json.data.user.mustChangePassword, false);
 
+    const parallelLogin = await request(baseUrl, "/api/v1/auth/login", {
+      method: "POST",
+      body: { nationalId, password }
+    });
+    assert.equal(parallelLogin.response.status, 200);
+    assert.notEqual(parallelLogin.json.data.sessionId, login.json.data.sessionId);
+
     const logout = await request(baseUrl, "/api/v1/auth/logout", {
       method: "POST",
       token: login.json.data.accessToken,
@@ -166,12 +173,23 @@ test("authentication HTTP API supports registration, login, refresh, logout and 
     });
     assert.equal(afterLogout.response.status, 401);
 
+    const parallelSessionStillActive = await request(baseUrl, "/api/v1/auth/me", {
+      token: parallelLogin.json.data.accessToken
+    });
+    assert.equal(parallelSessionStillActive.response.status, 200);
+
     // Password change increments credential version and revokes every active session.
     const beforePasswordChange = await request(baseUrl, "/api/v1/auth/login", {
       method: "POST",
       body: { nationalId, password }
     });
     assert.equal(beforePasswordChange.response.status, 200);
+
+    const secondActiveSession = await request(baseUrl, "/api/v1/auth/login", {
+      method: "POST",
+      body: { nationalId, password }
+    });
+    assert.equal(secondActiveSession.response.status, 200);
 
     const unchangedPassword = await request(baseUrl, "/api/v1/auth/change-password", {
       method: "POST",
@@ -193,6 +211,11 @@ test("authentication HTTP API supports registration, login, refresh, logout and 
       token: beforePasswordChange.json.data.accessToken
     });
     assert.equal(oldAccessAfterChange.response.status, 401);
+
+    const secondSessionAfterChange = await request(baseUrl, "/api/v1/auth/me", {
+      token: secondActiveSession.json.data.accessToken
+    });
+    assert.equal(secondSessionAfterChange.response.status, 401);
 
     const oldPasswordLogin = await request(baseUrl, "/api/v1/auth/login", {
       method: "POST",
@@ -218,6 +241,11 @@ test("authentication HTTP API supports registration, login, refresh, logout and 
       body: { nationalId, password: newPassword }
     });
     assert.equal(suspendedLogin.response.status, 401);
+
+    const suspendedAccess = await request(baseUrl, "/api/v1/auth/me", {
+      token: newPasswordLogin.json.data.accessToken
+    });
+    assert.equal(suspendedAccess.response.status, 401);
 
     const reuseEvents = await trx("security_events")
       .where({ event_type: "refresh_token_reuse_detected" })
