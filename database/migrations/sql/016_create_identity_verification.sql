@@ -109,7 +109,15 @@ CREATE INDEX idx_identity_event_attempt_received
 ALTER TABLE public.registration_requests
   ADD COLUMN mobile_encrypted BYTEA,
   ADD COLUMN mobile_encryption_key_version SMALLINT,
+  ADD COLUMN verification_challenge_hash BYTEA,
   ADD COLUMN identity_verification_attempt_id UUID;
+
+ALTER TABLE public.registration_requests
+  ADD CONSTRAINT chk_registration_request_verification_challenge
+  CHECK (
+    verification_challenge_hash IS NULL
+    OR octet_length(verification_challenge_hash) = 32
+  );
 
 ALTER TABLE public.registration_requests
   ADD CONSTRAINT chk_registration_request_mobile_encryption
