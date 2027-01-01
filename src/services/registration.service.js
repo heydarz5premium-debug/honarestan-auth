@@ -76,7 +76,7 @@ async function loadNationalIdDigestCandidates(trx, normalizedId) {
 }
 
 function matchAnyDigest(query, candidates) {
-  return query.where(function matchAnyVersion() {
+  return query.where({ identifier_type: NATIONAL_ID_TYPE }).where(function matchAnyVersion() {
     for (const candidate of candidates) {
       this.orWhere(function matchVersion() {
         this.where("hmac_key_version", candidate.version)
