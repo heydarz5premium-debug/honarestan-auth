@@ -149,7 +149,11 @@ async function incrementSubject(trx, subject, now) {
        blocked_until = CASE
          WHEN login_rate_limits.window_started_at <= ?::timestamptz THEN
            CASE WHEN ? >= ? THEN ?::timestamptz ELSE NULL::timestamptz END
-         WHEN login_rate_limits.attempt_count + 1 >= ? THEN ?::timestamptz
+         WHEN login_rate_limits.attempt_count + 1 >= ? THEN
+           GREATEST(
+             login_rate_limits.last_attempt_at,
+             EXCLUDED.last_attempt_at
+           ) + (? * INTERVAL '1 millisecond')
          ELSE login_rate_limits.blocked_until
        END,
        last_attempt_at = GREATEST(
@@ -165,7 +169,7 @@ async function incrementSubject(trx, subject, now) {
       now, 1, subject.limit, blockedUntil, now, now,
       windowStart, windowStart, now,
       windowStart, 1, subject.limit, blockedUntil,
-      subject.limit, blockedUntil
+      subject.limit, BLOCK_MS
     ]
   );
 }
