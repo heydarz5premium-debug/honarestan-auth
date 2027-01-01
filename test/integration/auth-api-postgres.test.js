@@ -354,6 +354,51 @@ test("authentication HTTP API supports registration, login, refresh, logout and 
     assert.equal(profile.json.data.firstName, "Integration");
     assert.equal(profile.json.data.lastName, "Tester");
 
+    // A school administrator cannot inspect or decide requests belonging to
+    // another school; the platform administrator can still reject that request.
+    const otherSchoolId = randomUUID();
+    await trx("schools").insert({
+      id: otherSchoolId,
+      school_code: String(randomInt(10000000, 100000000)),
+      name: "Other Integration Honarestan",
+      status: "active",
+      created_by: adminUserId,
+      approved_by: adminUserId,
+      approved_at: now
+    });
+    const otherSchoolRequest = await request(baseUrl, "/api/v1/auth/register", {
+      method: "POST",
+      body: {
+        nationalId: makeValidNationalId(),
+        password: "Other-School-Password-2027!",
+        schoolId: otherSchoolId,
+        roleIds: [schoolRoleId]
+      }
+    });
+    assert.equal(otherSchoolRequest.response.status, 202);
+    const outOfScopeDetails = await request(
+      baseUrl,
+      `/api/v1/auth/registration-requests/${otherSchoolRequest.json.data.request.id}`,
+      { token: schoolAdminAccessToken }
+    );
+    assert.equal(outOfScopeDetails.response.status, 403);
+    const outOfScopeApproval = await request(
+      baseUrl,
+      `/api/v1/auth/registration-requests/${otherSchoolRequest.json.data.request.id}/approve`,
+      { method: "POST", token: schoolAdminAccessToken, body: {} }
+    );
+    assert.equal(outOfScopeApproval.response.status, 403);
+    const platformRejection = await request(
+      baseUrl,
+      `/api/v1/auth/registration-requests/${otherSchoolRequest.json.data.request.id}/reject`,
+      {
+        method: "POST",
+        token: adminAccessToken,
+        body: { reason: "Platform administrator scope test." }
+      }
+    );
+    assert.equal(platformRejection.response.status, 200);
+
     // A rejected request is scrubbed and cannot be used to log in.
     const rejectedNationalId = makeValidNationalId();
     const rejectedRequest = await request(baseUrl, "/api/v1/auth/register", {
